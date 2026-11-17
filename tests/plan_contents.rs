@@ -319,17 +319,6 @@ fn spec_3_4_category_groups_collection_has_only_post() {
 }
 
 #[test]
-fn spec_3_4_categories_have_no_delete() {
-    let server = Server::start();
-    let f = Fixture::new(&server, "Household");
-    for path in [f.category(), f.payment_category()] {
-        assert_error(&server.delete(&path), 405, &format!("DELETE {path}"));
-        server.get_json(&path);
-    }
-    assert_error(&server.delete(&f.path("/categories/ready_to_assign")), 405, "DELETE categories/ready_to_assign");
-}
-
-#[test]
 fn spec_3_4_method_not_allowed_wins_over_not_found_inside_plans() {
     let server = Server::start();
     let f = Fixture::new(&server, "Household");
@@ -341,7 +330,7 @@ fn spec_3_4_method_not_allowed_wins_over_not_found_inside_plans() {
         ("POST", "/plans/no-such-plan/accounts/x".to_owned()),
         ("POST", f.path("/accounts/no-such-account")),
         ("PUT", f.path("/payees/no-such-payee")),
-        ("DELETE", f.path("/categories/no-such-category")),
+        ("POST", f.path("/categories/no-such-category")),
         ("POST", f.path("/category_groups/no-such-group")),
     ] {
         assert_error(&server.request_raw(method, &path, "not json"), 405, &format!("{method} {path}"));

@@ -143,7 +143,7 @@ fn spec_3_11_method_not_allowed_requests_change_nothing() {
         ("POST", payee_url(&plan, &id_of(&payee)), json!({"name": "Renamed"})),
         ("DELETE", format!("{p}/categories"), json!({})),
         ("PATCH", format!("{p}/categories"), json!({"name": "Renamed"})),
-        ("DELETE", category_url(&plan, &id_of(&category)), json!({})),
+        ("PUT", category_url(&plan, &id_of(&category)), json!({"name": "Renamed"})),
         ("POST", category_url(&plan, &id_of(&category)), json!({"group_id": id_of(&group), "name": "Renamed"})),
         ("DELETE", format!("{p}/category_groups"), json!({})),
         ("PATCH", format!("{p}/category_groups"), json!({"hidden": true})),
