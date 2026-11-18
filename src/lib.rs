@@ -3,47 +3,139 @@
 //! The suite never links the server's code, so nothing the server does at runtime can
 //! reach into the test process.
 
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
-use std::time::Duration;
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::{Mutex, MutexGuard, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 pub use reqwest;
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A running server process on a free localhost port. Killed when dropped.
-pub struct Server {
-    child: Child,
-    base_url: String,
-    client: reqwest::blocking::Client,
+/// The environment variable of SPEC 1.4.
+pub const EXIT_ON_STDIN_EOF: &str = "MYBUDGET_EXIT_ON_STDIN_EOF";
+
+static SPAWN_LOCK: Mutex<()> = Mutex::new(());
+
+/// Hold this while creating a pipe or spawning a process. macOS has no `pipe2`, so a new
+/// pipe's ends can be inherited until they're marked close-on-exec; a process another test
+/// spawned in that moment would keep a copy of one, and a server's stdin would then never
+/// reach end of file when its test closed it.
+pub fn spawn_lock() -> MutexGuard<'static, ()> {
+    SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-impl Server {
-    /// Starts the binary named by `MYBUDGET_SERVER_BIN` (set by `scripts/test.sh`).
-    pub fn start() -> Server {
+/// What the server's standard input is.
+enum StdinKind {
+    Null,
+    Pipe,
+    Given(Stdio),
+}
+
+/// How to start a server: by default, `MYBUDGET_EXIT_ON_STDIN_EOF` unset and stdin
+/// `/dev/null`, as `Server::start` does.
+pub struct Launch {
+    exit_on_stdin_eof: Option<OsString>,
+    stdin: StdinKind,
+    hold_output: bool,
+}
+
+impl Default for Launch {
+    fn default() -> Launch {
+        Launch { exit_on_stdin_eof: None, stdin: StdinKind::Null, hold_output: false }
+    }
+}
+
+impl Launch {
+    pub fn new() -> Launch {
+        Launch::default()
+    }
+
+    /// Sets `MYBUDGET_EXIT_ON_STDIN_EOF` to `value` (which need not be Unicode).
+    pub fn exit_on_stdin_eof(mut self, value: impl AsRef<OsStr>) -> Launch {
+        self.exit_on_stdin_eof = Some(value.as_ref().to_owned());
+        self
+    }
+
+    /// Makes stdin a pipe whose write end the `Process` keeps.
+    pub fn stdin_pipe(mut self) -> Launch {
+        self.stdin = StdinKind::Pipe;
+        self
+    }
+
+    /// Makes stdin `stdin`.
+    pub fn stdin(mut self, stdin: Stdio) -> Launch {
+        self.stdin = StdinKind::Given(stdin);
+        self
+    }
+
+    /// Keeps the read ends of stdout and stderr open, unread after stdout's first line,
+    /// until `Process::close_output`, instead of forwarding them to the test's stderr.
+    pub fn hold_output(mut self) -> Launch {
+        self.hold_output = true;
+        self
+    }
+
+    /// Starts the binary named by `MYBUDGET_SERVER_BIN` (set by `scripts/test.sh`), without
+    /// waiting for it to listen.
+    pub fn spawn(self) -> Process {
         let bin = std::env::var("MYBUDGET_SERVER_BIN")
             .expect("MYBUDGET_SERVER_BIN is not set; run the suite with scripts/test.sh");
-        let mut child = Command::new(&bin)
-            .env("MYBUDGET_ADDR", "127.0.0.1:0")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap_or_else(|e| panic!("failed to start {bin}: {e}"));
+        let mut cmd = Command::new(&bin);
+        cmd.env("MYBUDGET_ADDR", "127.0.0.1:0").stdout(Stdio::piped()).stderr(Stdio::piped());
+        match self.exit_on_stdin_eof {
+            Some(value) => cmd.env(EXIT_ON_STDIN_EOF, value),
+            None => cmd.env_remove(EXIT_ON_STDIN_EOF),
+        };
+        match self.stdin {
+            StdinKind::Null => cmd.stdin(Stdio::null()),
+            StdinKind::Pipe => cmd.stdin(Stdio::piped()),
+            StdinKind::Given(stdio) => cmd.stdin(stdio),
+        };
+        let mut child = {
+            let _lock = spawn_lock();
+            cmd.spawn().unwrap_or_else(|e| panic!("failed to start {bin}: {e}"))
+        };
+        // Drop the command now: it may hold a copy of a pipe end given as stdin.
+        drop(cmd);
 
-        // Server output is prefixed so it can't pass for test-harness output.
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
         let (first_line, rx) = mpsc::channel();
-        forward_output(child.stdout.take().unwrap(), Some(first_line));
-        forward_output(child.stderr.take().unwrap(), None);
+        let held_output = if self.hold_output {
+            let reader = std::thread::spawn(move || {
+                let mut reader = BufReader::new(stdout);
+                let mut line = String::new();
+                if reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                    let line = line.strip_suffix('\n').unwrap_or(&line);
+                    eprintln!("[server] {line}");
+                    let _ = first_line.send(line.to_owned());
+                }
+                reader
+            });
+            Some((reader, stderr))
+        } else {
+            // Server output is prefixed so it can't pass for test-harness output.
+            forward_output(stdout, Some(first_line));
+            forward_output(stderr, None);
+            None
+        };
+        Process { child, stdin, first_line: Mutex::new(rx), held_output }
+    }
 
-        let addr = rx
-            .recv_timeout(STARTUP_TIMEOUT)
+    /// Starts the server and waits until it prints `listening on <addr>` (SPEC 1.3).
+    pub fn start(self) -> Server {
+        let mut process = self.spawn();
+        let line = process.first_line.get_mut().unwrap_or_else(|e| e.into_inner()).recv_timeout(STARTUP_TIMEOUT);
+        let addr = line
             .ok()
             .and_then(|line| line.strip_prefix("listening on ").map(str::to_owned));
         let Some(addr) = addr else {
-            let _ = child.kill();
             panic!("server did not print `listening on <addr>` within {STARTUP_TIMEOUT:?}");
         };
 
@@ -52,12 +144,120 @@ impl Server {
             .timeout(REQUEST_TIMEOUT)
             .build()
             .expect("failed to build HTTP client");
-        Server { child, base_url: format!("http://{addr}"), client }
+        Server { process, base_url: format!("http://{addr}"), client }
+    }
+}
+
+/// A server process. Killed when dropped.
+pub struct Process {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    /// Stdout's first line (in a `Mutex` only so that `Server` is `Sync`).
+    first_line: Mutex<mpsc::Receiver<String>>,
+    held_output: Option<(JoinHandle<BufReader<ChildStdout>>, ChildStderr)>,
+}
+
+impl Process {
+    /// Writes `bytes` to the server's stdin pipe.
+    pub fn write_stdin(&mut self, bytes: &[u8]) {
+        let stdin = self.stdin.as_mut().expect("the server's stdin isn't a pipe the test holds");
+        stdin
+            .write_all(bytes)
+            .and_then(|_| stdin.flush())
+            .unwrap_or_else(|e| panic!("writing to the server's stdin failed: {e}"));
+    }
+
+    /// Takes the write end of the server's stdin pipe.
+    pub fn take_stdin(&mut self) -> ChildStdin {
+        self.stdin.take().expect("the server's stdin isn't a pipe the test holds")
+    }
+
+    /// Closes the write end of the server's stdin pipe, so its stdin reaches end of file.
+    pub fn close_stdin(&mut self) {
+        drop(self.take_stdin());
+    }
+
+    /// Closes the read ends of the server's stdout and stderr (see `Launch::hold_output`).
+    pub fn close_output(&mut self) {
+        let (reader, stderr) = self.held_output.take().expect("start the server with hold_output");
+        drop(reader.join().expect("the stdout reader panicked"));
+        drop(stderr);
+    }
+
+    /// The exit status, if the server has exited.
+    pub fn exit_status(&mut self) -> Option<ExitStatus> {
+        self.child.try_wait().expect("failed to check on the server process")
+    }
+
+    /// Waits up to `within` for the server to exit; returns its status, or `None` if it's
+    /// still running.
+    pub fn wait_exit(&mut self, within: Duration) -> Option<ExitStatus> {
+        let deadline = Instant::now() + within;
+        loop {
+            if let Some(status) = self.exit_status() {
+                return Some(status);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Asserts that the server exits with status 0 within `within`.
+    pub fn assert_exits_with_0(&mut self, within: Duration, what: &str) {
+        match self.wait_exit(within) {
+            Some(status) => assert_eq!(status.code(), Some(0), "{what}: the server exited with {status}"),
+            None => panic!("{what}: the server was still running after {within:?}"),
+        }
+    }
+
+    /// Asserts that the server hasn't exited.
+    pub fn assert_running(&mut self, what: &str) {
+        if let Some(status) = self.exit_status() {
+            panic!("{what}: the server exited with {status}");
+        }
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A running server process on a free localhost port. Killed when dropped.
+pub struct Server {
+    /// The server's process.
+    pub process: Process,
+    base_url: String,
+    client: reqwest::blocking::Client,
+}
+
+impl Server {
+    /// Starts the binary named by `MYBUDGET_SERVER_BIN` (set by `scripts/test.sh`), with
+    /// `MYBUDGET_EXIT_ON_STDIN_EOF` unset and stdin `/dev/null`.
+    pub fn start() -> Server {
+        Launch::new().start()
     }
 
     /// Full URL for `path`, which should start with `/`.
     pub fn url(&self, path: &str) -> String {
         format!("{}{}", self.base_url, path)
+    }
+
+    /// The `ip:port` the server listens on.
+    pub fn addr(&self) -> &str {
+        self.base_url.strip_prefix("http://").unwrap()
+    }
+
+    /// Opens a plain TCP connection to the server.
+    pub fn connect(&self) -> TcpStream {
+        let stream = TcpStream::connect(self.addr()).unwrap_or_else(|e| panic!("connect to {}: {e}", self.addr()));
+        stream.set_read_timeout(Some(REQUEST_TIMEOUT)).unwrap();
+        stream.set_write_timeout(Some(REQUEST_TIMEOUT)).unwrap();
+        stream
     }
 
     /// HTTP client to use with this server (no proxy, request timeout).
@@ -66,11 +266,31 @@ impl Server {
     }
 }
 
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+/// Reads one complete response from `stream`. One framed by `Content-Length` or chunked
+/// encoding leaves the connection open; any other is read to end of file.
+pub fn read_response(stream: &mut TcpStream) -> Response {
+    let framed = |raw: &[u8]| {
+        let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else { return false };
+        let head = String::from_utf8_lossy(&raw[..end]).to_ascii_lowercase();
+        head.split("\r\n").skip(1).any(|line| {
+            line.starts_with("content-length:") || (line.starts_with("transfer-encoding:") && line.contains("chunked"))
+        })
+    };
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        if framed(&raw) {
+            if let Some(res) = parse_response(&raw) {
+                return res;
+            }
+        }
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&buf[..n]),
+            Err(e) => panic!("reading a response failed: {e}; got {:?}", String::from_utf8_lossy(&raw)),
+        }
     }
+    parse_response(&raw).unwrap_or_else(|| panic!("malformed response {:?}", String::from_utf8_lossy(&raw)))
 }
 
 /// Re-emits each line as `[server] ...` on the test's stderr (shown when a test fails),
