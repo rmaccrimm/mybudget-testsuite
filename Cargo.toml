@@ -6,3 +6,6 @@ edition = "2024"
 [dependencies]
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking"] }
 serde_json = "1.0.154"
+# To inspect and plant plan files (SPEC 15). Bundled, like the server's, so every test
+# reads files with the same SQLite.
+rusqlite = { version = "0.41", features = ["bundled"] }

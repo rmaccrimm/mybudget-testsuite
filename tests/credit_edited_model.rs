@@ -7,7 +7,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use mybudget_testsuite::{Server, Value, assert_matches, assert_month_identity, credit_entry, id_of, json, str_field};
+use mybudget_testsuite::{
+    DataDir, Server, Value, assert_matches, assert_month_identity, assert_same_data, credit_entry, id_of, json, str_field,
+};
 
 const RTA: &str = "ready_to_assign";
 
@@ -82,9 +84,9 @@ struct Account {
     payment: Option<String>,
 }
 
-/// The plan as the edits have left it, from the client's side.
-struct Edits<'a> {
-    server: &'a Server,
+/// The plan as the edits have left it, from the client's side, and the server making them.
+struct Edits {
+    server: Server,
     rng: Rng,
     plan: String,
     accounts: Vec<Account>,
@@ -99,8 +101,8 @@ struct Edits<'a> {
     deleted: usize,
 }
 
-impl<'a> Edits<'a> {
-    fn new(server: &'a Server, seed: u64) -> Edits<'a> {
+impl Edits {
+    fn new(server: Server, seed: u64) -> Edits {
         let plan = server.plan_id("Household");
         let mut edits = Edits {
             server,
@@ -120,7 +122,7 @@ impl<'a> Edits<'a> {
             edits.create_account(ty, 0);
         }
         for group in ["Everyday", "Bills"] {
-            let id = id_of(&server.create_group(&edits.plan, group));
+            let id = id_of(&edits.server.create_group(&edits.plan, group));
             edits.groups.push(id);
         }
         for i in 0..4 {
@@ -507,12 +509,12 @@ struct Seen<'a> {
 /// For each seed and checkpoint, runs `check` on every checked month.
 fn compare(mut check: impl FnMut(&Seen)) {
     for seed in SEEDS {
-        let server = Server::start();
-        let mut edits = Edits::new(&server, seed);
+        let mut edits = Edits::new(Server::start(), seed);
         for step in 1..=STEPS {
             edits.step();
             if CHECKPOINTS.contains(&step) {
-                let Expected { months, order, payments } = model(&server, &edits);
+                let server = &edits.server;
+                let Expected { months, order, payments } = model(server, &edits);
                 let count = server.transactions(&edits.plan).len();
                 eprintln!(
                     "seed {seed:#x}, after {step} edits: {count} transactions; {} POSTs, {} PATCHes and {} DELETEs succeeded",
@@ -528,7 +530,7 @@ fn compare(mut check: impl FnMut(&Seen)) {
                     let month = expected["month"].as_str().unwrap().to_owned();
                     let got = server.month(&edits.plan, &month);
                     check(&Seen {
-                        server: &server,
+                        server,
                         plan: &edits.plan,
                         what: format!("seed {seed:#x}, after {step} edits, {month}"),
                         got,
@@ -605,4 +607,40 @@ fn spec_12_5_edited_plans_match_the_model() {
         assert_matches(&s.got, &totals, &s.what);
         assert_month_identity(&s.got);
     });
+}
+
+/// How often the persistent run kills and restarts its server.
+const RESTART_EVERY: usize = 30;
+
+#[test]
+fn spec_15_5_edited_plans_survive_kills_and_go_on_matching_the_model() {
+    // The same random edits on a server with MYBUDGET_DATA set, killed and started again
+    // every RESTART_EVERY edits. Each restart must serve exactly what was served before
+    // it, and the plan must still match the model at the checkpoints.
+    let months: Vec<String> = (0..CHECKED_MONTHS).map(month_name).collect();
+    for seed in &SEEDS[..2] {
+        let dir = DataDir::new();
+        let mut edits = Edits::new(dir.start(), *seed);
+        let mut restarts = 0;
+        for step in 1..=STEPS {
+            edits.step();
+            if step % RESTART_EVERY == 0 {
+                let before = edits.server.everything(&months);
+                edits.server.restart();
+                restarts += 1;
+                let what = format!("seed {seed:#x}, restart {restarts}, after {step} edits");
+                assert_same_data(&edits.server.everything(&months), &before, &what);
+            }
+            if CHECKPOINTS.contains(&step) {
+                let server = &edits.server;
+                let expected = model(server, &edits);
+                assert!(server.transactions(&edits.plan).len() >= 15, "seed {seed:#x}: too few transactions after {step} edits");
+                for want in expected.months {
+                    let month = want["month"].as_str().unwrap().to_owned();
+                    let got = server.month(&edits.plan, &month);
+                    assert_matches(&got, &want, &format!("seed {seed:#x}, after {step} edits and {restarts} restarts, {month}"));
+                }
+            }
+        }
+    }
 }
