@@ -257,18 +257,58 @@ fn spec_15_8_plan_files_record_schema_version_1() {
 }
 
 #[test]
-fn spec_15_8_files_it_cannot_upgrade_are_skipped_and_left_as_they_were() {
+fn spec_15_8_a_file_whose_user_version_is_below_1_is_not_a_plan_file() {
     let dir = DataDir::new();
     let mut s = dir.start();
-    let household = s.plan_id("Household");
+    let household = build_rich_plan(&s, "Household");
+    let before = s.plan_everything(&household, &rich_months());
+    build_rich_plan(&s, "Zero");
     s.plan_id("Minus");
+    s.plan_id("Lowest");
     s.kill();
-    set_user_version(dir.file("Minus.sqlite"), -1);
-    let was = read_bytes(dir.file("Minus.sqlite"));
+    // Files the server made, then given versions below 1, and a database with nothing in
+    // it, which SQLite gives version 0.
+    for (name, version) in [("Zero.sqlite", 0), ("Minus.sqlite", -1), ("Lowest.sqlite", i32::MIN as i64)] {
+        set_user_version(dir.file(name), version);
+        assert_eq!(user_version(dir.file(name)), version, "test premise: {name}'s user_version");
+    }
+    plant_sqlite(dir.file("Blank.sqlite"), BLANK_DATABASE);
+    let skipped = ["Zero.sqlite", "Minus.sqlite", "Lowest.sqlite", "Blank.sqlite"];
+    let was = contents(&dir, &skipped);
     s.restart();
-    assert_eq!(ids_of(&s.list("/plans")), vec![household], "plans served");
-    assert_reported(&s, "Minus.sqlite");
-    assert!(read_bytes(dir.file("Minus.sqlite")) == was, "Minus.sqlite was changed");
+    assert_eq!(ids_of(&s.list("/plans")), vec![household.clone()], "plans served");
+    assert_same_data(&s.plan_everything(&household, &rich_months()), &before, "the plan served beside the skipped files");
+    for name in skipped {
+        assert_reported(&s, name);
+    }
+    assert_unchanged(&dir, &skipped, &was, "after startup");
+    // Requests don't touch them either.
+    s.plan_id("Another");
+    s.plan_id("Zero");
+    assert_unchanged(&dir, &skipped, &was, "after POST /plans");
+}
+
+#[test]
+fn spec_15_8_a_copy_whose_user_version_is_below_1_does_not_hide_the_plan() {
+    // A file with user_version below 1 isn't a plan file, so it doesn't hold the plan, and
+    // the plan isn't in two files (15.7).
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    build_rich_plan(&s, "Household");
+    let before = s.everything(&rich_months());
+    s.kill();
+    let copies = ["Old copy.sqlite", "Older copy.sqlite"];
+    for (name, version) in copies.iter().zip([0, -3]) {
+        copy_file(dir.file("Household.sqlite"), dir.file(name));
+        set_user_version(dir.file(name), version);
+    }
+    let was = contents(&dir, &copies);
+    s.restart();
+    assert_same_data(&s.everything(&rich_months()), &before, "beside copies of Household.sqlite with user_version below 1");
+    for name in copies {
+        assert_reported(&s, name);
+    }
+    assert_unchanged(&dir, &copies, &was, "after startup");
 }
 
 // ---- 15.9 ----
@@ -363,6 +403,30 @@ fn spec_15_9_migrate_rejects_files_that_are_not_plan_files() {
     fs::create_dir(&folder).unwrap();
     migrate(&folder, "1").assert_failed("migrate a directory");
     assert!(folder.is_dir() && list_names(&folder).is_empty(), "migrate changed the directory");
+}
+
+#[test]
+fn spec_15_9_migrate_rejects_files_whose_user_version_is_below_1() {
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    build_rich_plan(&s, "Household");
+    s.kill();
+    let scratch = dir.scratch();
+    let mut files = Vec::new();
+    for (name, version) in [("Zero.sqlite", 0), ("Minus.sqlite", -1), ("Lowest.sqlite", i32::MIN as i64)] {
+        let file = scratch.join(name);
+        copy_file(dir.file("Household.sqlite"), &file);
+        set_user_version(&file, version);
+        files.push(file);
+    }
+    let blank = scratch.join("Blank.sqlite");
+    plant_sqlite(&blank, BLANK_DATABASE);
+    files.push(blank);
+    for file in &files {
+        let was = read_bytes(file);
+        migrate(file, "1").assert_failed(&format!("migrate {} 1", file.display()));
+        assert!(read_bytes(file) == was, "migrate changed {}", file.display());
+    }
 }
 
 #[test]

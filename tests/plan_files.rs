@@ -187,6 +187,158 @@ fn spec_15_2_a_directory_with_the_files_name_counts_as_taken() {
 }
 
 #[test]
+fn spec_15_2_a_symbolic_link_with_the_files_name_counts_as_taken() {
+    // Put there before the server starts (15.11): one link to somebody's text file, and one
+    // to nothing at all.
+    let dir = DataDir::new();
+    let notes = dir.scratch().join("notes.txt");
+    fs::write(&notes, b"somebody's notes").unwrap();
+    let nowhere = dir.scratch().join("nowhere.sqlite");
+    std::os::unix::fs::symlink(&notes, dir.file("Household.sqlite")).unwrap();
+    std::os::unix::fs::symlink(&nowhere, dir.file("Garden.sqlite")).unwrap();
+    let mut s = dir.start();
+    let household = s.plan_id("Household");
+    let garden = s.plan_id("Garden");
+    dir.assert_files(
+        &["Household.sqlite", "Garden.sqlite", &suffixed("Household", &household), &suffixed("Garden", &garden)],
+        "after making plans named like the links",
+    );
+    for (safe, id) in [("Household", &household), ("Garden", &garden)] {
+        let file = dir.file(&suffixed(safe, id));
+        let meta = fs::symlink_metadata(&file).unwrap();
+        assert!(meta.file_type().is_file(), "{} isn't a plain file: {meta:?}", file.display());
+    }
+    assert_eq!(fs::read_link(dir.file("Household.sqlite")).unwrap(), notes, "the link Household.sqlite was changed");
+    assert_eq!(fs::read_link(dir.file("Garden.sqlite")).unwrap(), nowhere, "the link Garden.sqlite was changed");
+    assert_eq!(read_bytes(&notes), b"somebody's notes", "the file Household.sqlite links to was changed");
+    s.restart();
+    assert_eq!(ids_of(&s.list("/plans")), vec![household, garden], "plans after a restart");
+}
+
+#[test]
+fn spec_15_2_when_the_name_with_8_characters_of_the_id_is_taken_too_the_whole_id_is_used() {
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    s.plan_id("Household");
+    // Another plan's file has the name Garden's would get with 8 characters of its id.
+    let garden = s.plan_id("Garden");
+    let short = suffixed("Household", &garden);
+    let squatter_name = short.strip_suffix(".sqlite").unwrap().to_owned();
+    let squatter = s.plan_id(&squatter_name);
+    rename(&s, &garden, "Household");
+    let garden_file = fully_suffixed("Household", &garden);
+    dir.assert_files(&["Household.sqlite", &short, &garden_file], "after renaming Garden to Household");
+
+    // A folder, and files the server didn't make, put there while it was stopped.
+    let bills = s.plan_id("Bills");
+    // 200 bytes: the longest safe name there is.
+    let long = "é".repeat(100);
+    let rent = s.plan_id("Rent");
+    s.kill();
+    let folder = suffixed("Household", &bills);
+    fs::create_dir(dir.file(&folder)).unwrap();
+    let planted = [format!("{long}.sqlite"), suffixed(&long, &rent)];
+    for name in &planted {
+        fs::write(dir.file(name), b"somebody else's file").unwrap();
+    }
+    s.restart();
+    rename(&s, &bills, "Household");
+    rename(&s, &rent, &long);
+    let bills_file = fully_suffixed("Household", &bills);
+    let rent_file = fully_suffixed(&long, &rent);
+    let expected =
+        ["Household.sqlite", &short, &garden_file, &folder, &bills_file, &planted[0], &planted[1], &rent_file];
+    dir.assert_files(&expected, "after renaming Bills to Household and Rent to 100 é");
+    assert!(list_names(&dir.file(&folder)).is_empty(), "the folder {folder} was changed");
+    for name in &planted {
+        assert_eq!(read_bytes(dir.file(name)), b"somebody else's file", "{name} was changed");
+    }
+
+    // After a restart each plan is served from its file, which keeps its name.
+    s.restart();
+    for (id, name) in [(&garden, "Household"), (&squatter, squatter_name.as_str()), (&bills, "Household"), (&rent, long.as_str())] {
+        assert_eq!(s.get_json(&format!("/plans/{id}"))["name"], name, "plan {id} after a restart");
+    }
+    assert_eq!(s.list("/plans").len(), 5, "plans after a restart");
+    dir.assert_files(&expected, "after a restart");
+}
+
+#[test]
+fn spec_15_2_when_the_name_with_the_whole_id_is_taken_too_the_request_returns_500() {
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    s.plan_id("Household");
+    let garden = build_rich_plan(&s, "Garden");
+    s.kill();
+    // Put there while the server was stopped: a folder with the name with 8 characters of
+    // Garden's id, and a file with the name with all of it.
+    let short = suffixed("Household", &garden);
+    let whole = fully_suffixed("Household", &garden);
+    fs::create_dir(dir.file(&short)).unwrap();
+    fs::write(dir.file(&whole), b"somebody else's file").unwrap();
+    s.restart();
+    let before = s.everything(&rich_months());
+    let names = dir.names();
+    let check = |s: &Server, what: &str| {
+        assert_same_data(&s.everything(&rich_months()), &before, what);
+        assert_eq!(dir.names(), names, "{what}: the data directory changed");
+        assert_eq!(read_bytes(dir.file(&whole)), b"somebody else's file", "{what}: {whole} was changed");
+        assert!(list_names(&dir.file(&short)).is_empty(), "{what}: the folder {short} was changed");
+    };
+    let path = format!("/plans/{garden}");
+    let res = s.patch(&path, &json!({"name": "Household", "currency_code": "GBP"}));
+    assert_error(&res, 500, "PATCH Garden's name to Household, with every name its file could have taken");
+    check(&s, "after the refused rename to Household");
+
+    // Names the file system treats as the same are taken too.
+    let res = s.patch(&path, &json!({"name": "HOUSEHOLD"}));
+    if same_file_name("Household.sqlite", "HOUSEHOLD.sqlite") {
+        assert_error(&res, 500, "PATCH Garden's name to HOUSEHOLD on a file system that ignores case");
+    } else {
+        assert_status(&res, 200, "PATCH Garden's name to HOUSEHOLD on a file system where case matters");
+        rename(&s, &garden, "Garden");
+    }
+    check(&s, "after the rename to HOUSEHOLD");
+
+    s.restart();
+    check(&s, "after a restart");
+    // A name that's free still works.
+    rename(&s, &garden, "Home");
+    dir.assert_files(&["Household.sqlite", "Home.sqlite", &short, &whole], "after renaming Garden to Home");
+}
+
+// ---- 3.4 ----
+
+#[test]
+fn spec_3_4_other_errors_come_before_the_500_for_a_file_name_that_is_taken() {
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    s.plan_id("Household");
+    let garden = s.plan_id("Garden");
+    s.kill();
+    // Every name Garden's file could have if it were named Household is taken (15.2).
+    fs::create_dir(dir.file(&suffixed("Household", &garden))).unwrap();
+    fs::create_dir(dir.file(&fully_suffixed("Household", &garden))).unwrap();
+    s.restart();
+    let path = format!("/plans/{garden}");
+    let before = s.everything(&[]);
+    for (method, body, want) in [
+        ("PATCH", r#"{"name": "Household", "currency_code": "gbp"}"#, 400),
+        ("PATCH", r#"{"name": "Household", "currency_code": null}"#, 400),
+        ("PATCH", r#"{"name": "Household", "currency_code": "EURO"}"#, 400),
+        ("PATCH", r#"{"currency_code": 5, "name": "Household"}"#, 400),
+        ("PUT", r#"{"name": "Household"}"#, 405),
+        ("POST", r#"{"name": "Household"}"#, 405),
+    ] {
+        let res = s.request_bytes(method, &path, Some(body.as_bytes().to_vec()));
+        assert_error(&res, want, &format!("{method} {path} {body}"));
+    }
+    assert_same_data(&s.everything(&[]), &before, "after the refused requests");
+    assert_error(&s.patch(&path, &json!({"name": "Household"})), 500, "the PATCH with nothing else wrong");
+    assert_same_data(&s.everything(&[]), &before, "after the 500");
+}
+
+#[test]
 fn spec_15_2_a_deleted_plans_file_name_is_free_again() {
     let dir = DataDir::new();
     let mut server = dir.start();
@@ -293,6 +445,27 @@ fn spec_15_3_long_names_are_cut_to_200_bytes_of_whole_characters() {
 }
 
 #[test]
+fn spec_15_3_white_space_and_dots_at_the_start_count_towards_the_200_bytes() {
+    // The cut comes before the trim, so what is trimmed from the start still took room.
+    let euro = |n: usize| "€".repeat(n);
+    let smile = |n: usize| "😀".repeat(n);
+    let cases = [
+        // 202 bytes, cut to the two spaces and 49 emoji (198 bytes), then trimmed.
+        (format!("  {}", smile(50)), smile(49)),
+        // 202 bytes, cut to ".. " and 65 euros (198 bytes), then trimmed.
+        (format!(".. {}x", euro(66)), euro(65)),
+        // An ideographic space (3 bytes), "b" and 66 euros: 202 bytes, cut to 199.
+        (format!("\u{3000}b{}", euro(66)), format!("b{}", euro(65))),
+    ];
+    for (name, _) in &cases {
+        assert!(name.len() > 200 && name.chars().count() <= 100, "test premise: {name:?}");
+    }
+    let expected: Vec<(String, String)> = cases.iter().map(|(n, safe)| (n.clone(), format!("{safe}.sqlite"))).collect();
+    let pairs: Vec<(&str, &str)> = expected.iter().map(|(n, f)| (n.as_str(), f.as_str())).collect();
+    assert_names_give(&pairs, "long names that start with white space or dots");
+}
+
+#[test]
 fn spec_15_3_a_name_with_nothing_left_is_plan() {
     let dir = DataDir::new();
     let server = dir.start();
@@ -378,6 +551,34 @@ fn spec_15_4_the_same_safe_name_keeps_the_file_name_and_suffix() {
 }
 
 #[test]
+fn spec_15_4_a_plans_own_file_with_the_whole_id_never_clashes() {
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    s.plan_id("Household");
+    let garden = s.plan_id("Garden");
+    let short = suffixed("Household", &garden);
+    s.plan_id(short.strip_suffix(".sqlite").unwrap());
+    rename(&s, &garden, "Household");
+    let whole = fully_suffixed("Household", &garden);
+    dir.assert_files(&["Household.sqlite", &short, &whole], "after renaming Garden to Household");
+    // The same safe name keeps the file's name, whole id and all.
+    rename(&s, &garden, " Household. ");
+    dir.assert_files(&["Household.sqlite", &short, &whole], "after renaming it to \" Household. \"");
+    // Where case doesn't count, household's first two names are the other plans' files and
+    // its third is its own file, which never counts.
+    rename(&s, &garden, "household");
+    let expected = if same_file_name("Household.sqlite", "household.sqlite") {
+        fully_suffixed("household", &garden)
+    } else {
+        "household.sqlite".to_owned()
+    };
+    dir.assert_files(&["Household.sqlite", &short, &expected], "after renaming it to household");
+    s.restart();
+    assert_eq!(s.get_json(&format!("/plans/{garden}"))["name"], "household", "the plan after a restart");
+    dir.assert_files(&["Household.sqlite", &short, &expected], "after a restart");
+}
+
+#[test]
 fn spec_15_4_renaming_onto_a_taken_name_adds_the_suffix() {
     let dir = DataDir::new();
     let server = dir.start();
@@ -403,7 +604,10 @@ fn spec_15_4_renaming_a_plan_whose_file_was_renamed_by_hand() {
     server.kill();
     fs::rename(dir.file("Household.sqlite"), dir.file("Whatever.sqlite")).unwrap();
     server.restart();
-    // The old safe name is Household, so a new safe name renames the file.
+    // The old safe name is Household: the same safe name keeps the file's name, and a new
+    // one renames the file.
+    rename(&server, &plan, " Household.");
+    dir.assert_files(&["Whatever.sqlite"], "after renaming the plan to \" Household.\"");
     rename(&server, &plan, "Home");
     dir.assert_files(&["Home.sqlite"], "after renaming the plan to Home");
     assert_status(&server.delete(&format!("/plans/{plan}")), 204, "DELETE the plan");

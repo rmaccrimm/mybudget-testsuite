@@ -205,3 +205,97 @@ fn spec_15_10_changes_inside_a_plan_are_saved_whole_or_not_at_all() {
     server.restart();
     assert_same_data(&server.everything(&months), &last, "after a restart: what was acknowledged, and nothing else");
 }
+
+#[test]
+fn spec_15_10_more_kinds_of_change_that_cannot_be_saved_change_nothing_and_can_be_made_later() {
+    let dir = DataDir::new();
+    let mut server = dir.start();
+    let b = CreditBudget::new(&server);
+    let p = |rest: &str| format!("/plans/{}{rest}", b.plan);
+    let spare_card = Card::from(&server.add_account(&b.plan, "Spare Card", "creditCard", 0));
+    server.assign(&b.plan, "2026-10", &spare_card.payment, 500);
+    let unused_payee = id_of(&server.create_payee(&b.plan, "Unused"));
+    let empty_group = id_of(&server.create_group(&b.plan, "Empty"));
+    let other_group = id_of(&server.create_group(&b.plan, "Other"));
+    let unused_category = id_of(&server.create_category(&b.plan, &other_group, "Unused"));
+    server.assign(&b.plan, "2026-11", &unused_category, 900);
+    let plain = b.txn(&server, &b.checking, "2026-10-04", -1000, &b.groceries);
+    let split = server.create_transaction(
+        &b.plan,
+        &json!({"account_id": b.checking.id, "date": "2026-10-05", "amount": -300,
+                "subtransactions": [{"amount": -100, "category_id": b.groceries}, {"amount": -200, "category_id": b.household}]}),
+    );
+    let to_transfer = b.txn(&server, &b.wallet, "2026-10-06", -400, &b.household);
+    let transfer = b.transfer(&server, &b.checking, &b.savings, "2026-10-07", -500);
+    let tracking = server.create_transaction(
+        &b.plan,
+        &json!({"account_id": b.checking.id, "date": "2026-10-08", "amount": -600, "payee_id": b.house.payee,
+                "category_id": b.groceries}),
+    );
+    let payment = b.transfer(&server, &b.checking, &b.visa, "2026-10-09", -700);
+    let txn = |t: &Value| p(&format!("/transactions/{}", id_of(t)));
+    // Each is valid on the plan as it is now, and after all the ones before it.
+    let changes: Vec<(&str, String, Option<Value>, u16)> = vec![
+        ("DELETE", p(&format!("/accounts/{}", spare_card.id)), None, 204),
+        ("PATCH", p(&format!("/accounts/{}", b.mortgage.id)), Some(json!({"closed": true, "name": "Old Loan"})), 200),
+        ("POST", p("/accounts"), Some(json!({"name": "Brokerage", "type": "otherAsset", "starting_balance": 50000,
+                                             "starting_date": "2026-10-03"})), 201),
+        ("POST", p("/accounts"), Some(json!({"name": "Store Card", "type": "creditCard", "starting_balance": -2500,
+                                             "starting_date": "2026-10-03", "note": "store"})), 201),
+        ("PATCH", p(&format!("/accounts/{}", b.visa.id)), Some(json!({"name": "Visa Gold"})), 200),
+        ("DELETE", p(&format!("/payees/{unused_payee}")), None, 204),
+        ("DELETE", p(&format!("/category_groups/{empty_group}")), None, 204),
+        ("PATCH", p(&format!("/category_groups/{other_group}")), Some(json!({"name": "Others", "hidden": true})), 200),
+        ("DELETE", p(&format!("/categories/{unused_category}")), None, 204),
+        ("PATCH", p(&format!("/categories/{}", b.household)),
+         Some(json!({"group_id": other_group, "name": "Home", "hidden": true, "note": "moved"})), 200),
+        ("PATCH", p(&format!("/categories/{}", b.visa_payment)), Some(json!({"note": "pay in full", "hidden": true})), 200),
+        ("PATCH", txn(&plain), Some(json!({"category_id": null, "subtransactions": [
+            {"amount": -400, "category_id": b.groceries, "memo": "food"}, {"amount": -600, "category_id": b.household}]})), 200),
+        ("PATCH", txn(&split), Some(json!({"subtransactions": [], "category_id": b.groceries})), 200),
+        ("PATCH", txn(&to_transfer), Some(json!({"payee_id": b.line.payee, "category_id": null})), 200),
+        ("PATCH", txn(&transfer), Some(json!({"payee_name": "Bank", "category_id": b.groceries})), 200),
+        ("PATCH", txn(&payment), Some(json!({"payee_id": b.line.payee})), 200),
+        ("DELETE", p(&format!("/transactions/{}", str_field(&tracking, "transfer_transaction_id"))), None, 204),
+        ("PATCH", entry_path(&b.plan, "2026-11", &b.visa_payment), Some(json!({"assigned": 300})), 200),
+        ("POST", p("/transactions"), Some(json!({"account_id": b.house.id, "date": "2026-10-10", "amount": 100})), 201),
+        ("DELETE", format!("{}?reassign_to={}", p(&format!("/categories/{}", b.groceries)), b.household), None, 204),
+    ];
+    let months = months_between("2026-09", "2026-12");
+    let send = |server: &Server, (method, path, body, _): &(&str, String, Option<Value>, u16)| {
+        server.request_bytes(method, path, body.as_ref().map(|b| b.to_string().into_bytes()))
+    };
+    let describe = |(method, path, body, _): &(&str, String, Option<Value>, u16)| format!("{method} {path} {body:?}");
+
+    make_read_only(dir.path());
+    let mut all_refused = true;
+    for change in &changes {
+        let what = format!("{} with the data directory read-only", describe(change));
+        let before = server.everything(&months);
+        let res = send(&server, change);
+        // (If this panics, dropping `dir` gives the permission back.)
+        if res.status == 500 {
+            assert_error(&res, 500, &what);
+            assert_same_data(&server.everything(&months), &before, &what);
+        } else {
+            assert_status(&res, change.3, &what);
+            all_refused = false;
+        }
+    }
+    let last = server.everything(&months);
+    make_writable(dir.path());
+    server.restart();
+    assert_same_data(&server.everything(&months), &last, "after a restart: what was acknowledged, and nothing else");
+
+    // Now they can be saved, the same changes are made.
+    if !all_refused {
+        eprintln!("some changes were saved with the data directory read-only, so they aren't made again");
+        return;
+    }
+    for change in &changes {
+        assert_status(&send(&server, change), change.3, &format!("{} with the data directory writable again", describe(change)));
+    }
+    let made = server.everything(&months);
+    server.restart();
+    assert_same_data(&server.everything(&months), &made, "after making the changes and a restart");
+}

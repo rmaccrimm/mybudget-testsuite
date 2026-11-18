@@ -178,6 +178,12 @@ pub fn suffixed(safe: &str, plan_id: &str) -> String {
     format!("{safe} ({prefix}).sqlite")
 }
 
+/// The file name 15.2 gives a plan when the name with the first 8 characters of its id is
+/// taken too: `<safe> (<whole id>).sqlite`.
+pub fn fully_suffixed(safe: &str, plan_id: &str) -> String {
+    format!("{safe} ({plan_id}).sqlite")
+}
+
 /// Whether the file system `TMPDIR` is on treats the names `a` and `b` as the same file, as
 /// case-insensitive ones do for names that differ only in case (SPEC 15.2).
 pub fn same_file_name(a: &str, b: &str) -> bool {
@@ -265,6 +271,10 @@ pub fn plant_sqlite(path: impl AsRef<Path>, sql: &str) {
     conn.execute_batch(sql).unwrap_or_else(|e| panic!("running SQL on {}: {e}", path.display()));
     conn.close().expect("closing the connection");
 }
+
+/// SQL for `plant_sqlite` that leaves an SQLite database with a header but no tables, and
+/// `user_version` 0.
+pub const BLANK_DATABASE: &str = "CREATE TABLE t (x); DROP TABLE t;";
 
 /// Zeroes every page of the SQLite file at `path` after the first (which holds the start
 /// of the schema), so reading any table fails.
@@ -661,6 +671,22 @@ mod harness_checks {
     }
 
     #[test]
+    fn user_versions_below_1_and_blank_databases() {
+        let scratch = Scratch::new();
+        let path = planted(&scratch);
+        for version in [0, -1, i32::MIN as i64] {
+            set_user_version(&path, version);
+            assert_eq!(user_version(&path), version);
+        }
+        let blank = scratch.join("blank.sqlite");
+        plant_sqlite(&blank, BLANK_DATABASE);
+        assert!(!read_bytes(&blank).is_empty(), "a blank database has a header");
+        assert_eq!(user_version(&blank), 0);
+        assert!(integrity_ok(&blank));
+        assert!(!dump(&blank).contains("table "), "{}", dump(&blank));
+    }
+
+    #[test]
     fn zeroed_pages_make_every_table_unreadable() {
         let scratch = Scratch::new();
         let path = planted(&scratch);
@@ -680,6 +706,10 @@ mod harness_checks {
         assert!(!is_lowercase_v4_uuid("3f9a2c1e-7b4d-4e8a-7c2f-1d6b5a8e0f37"), "not the RFC variant");
         assert!(!is_lowercase_v4_uuid("3f9a2c1e7b4d4e8a9c2f1d6b5a8e0f37"));
         assert_eq!(suffixed("Household", "3f9a2c1e-7b4d-4e8a-9c2f-1d6b5a8e0f37"), "Household (3f9a2c1e).sqlite");
+        assert_eq!(
+            fully_suffixed("Household", "3f9a2c1e-7b4d-4e8a-9c2f-1d6b5a8e0f37"),
+            "Household (3f9a2c1e-7b4d-4e8a-9c2f-1d6b5a8e0f37).sqlite"
+        );
         assert_eq!(months_between("2026-11", "2027-02"), vec!["2026-11", "2026-12", "2027-01", "2027-02"]);
     }
 
