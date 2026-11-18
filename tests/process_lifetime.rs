@@ -14,8 +14,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use mybudget_testsuite::{
-    EXIT_ON_STDIN_EOF, Launch, Server, Value, assert_status, id_of, json, reqwest, serde_json, server_bin, spawn_lock,
-    str_field,
+    EXIT_ON_STDIN_EOF, Launch, Server, Value, assert_status, id_of, json, reqwest, serde_json,
+    server_bin, spawn_lock, str_field,
 };
 
 /// How soon after its stdin reaches end of file the server must have exited.
@@ -35,9 +35,16 @@ fn assert_serving(server: &Server, what: &str) {
     assert_eq!(res.text(), "ok", "{what}: GET /health");
     let plan = server.create_plan(&json!({"name": "Household"}));
     let id = id_of(&plan);
-    assert_eq!(str_field(&server.get_json(&format!("/plans/{id}")), "name"), "Household", "{what}");
+    assert_eq!(
+        str_field(&server.get_json(&format!("/plans/{id}")), "name"),
+        "Household",
+        "{what}"
+    );
     let plans = server.list("/plans");
-    assert!(plans.iter().any(|p| p["id"] == plan["id"]), "{what}: GET /plans lacks {plan}: {plans:?}");
+    assert!(
+        plans.iter().any(|p| p["id"] == plan["id"]),
+        "{what}: GET /plans lacks {plan}: {plans:?}"
+    );
 }
 
 /// A pipe, as `(read end, write end)`, the read end wrapped so it can be put in
@@ -53,9 +60,14 @@ fn pipe_pair() -> (UnixStream, PipeWriter) {
 /// Puts `fd`'s open file description, which every copy of it shares, in non-blocking mode.
 fn set_nonblocking(fd: &impl AsFd) {
     let _lock = spawn_lock();
-    let copy = fd.as_fd().try_clone_to_owned().expect("failed to duplicate a descriptor");
+    let copy = fd
+        .as_fd()
+        .try_clone_to_owned()
+        .expect("failed to duplicate a descriptor");
     // Only to set the flag; the copy is closed straight after.
-    UnixStream::from(copy).set_nonblocking(true).expect("failed to make a descriptor non-blocking");
+    UnixStream::from(copy)
+        .set_nonblocking(true)
+        .expect("failed to make a descriptor non-blocking");
 }
 
 /// A connected pair of Unix sockets: the server's stdin and the end the test holds.
@@ -66,7 +78,10 @@ fn socket_pair() -> (UnixStream, UnixStream) {
 
 /// Starts a server with `MYBUDGET_EXIT_ON_STDIN_EOF=1` and stdin `stdin`.
 fn start_exiting(stdin: impl Into<OwnedFd>) -> Server {
-    Launch::new().exit_on_stdin_eof("1").stdin(Stdio::from(stdin.into())).start()
+    Launch::new()
+        .exit_on_stdin_eof("1")
+        .stdin(Stdio::from(stdin.into()))
+        .start()
 }
 
 // ---------------------------------------------------------------------------------------
@@ -134,18 +149,35 @@ impl Orphan {
             let left = deadline.saturating_duration_since(Instant::now());
             let Ok(line) = rx.recv_timeout(left) else {
                 // Clean up whichever pid was seen.
-                drop(Orphan { pid, addr: String::new(), client });
-                panic!("the server started by a shell didn't print `listening on <addr>` within 10 s");
+                drop(Orphan {
+                    pid,
+                    addr: String::new(),
+                    client,
+                });
+                panic!(
+                    "the server started by a shell didn't print `listening on <addr>` within 10 s"
+                );
             };
             if let Some(p) = line.strip_prefix("pid ") {
-                pid = Some(p.trim().parse::<i32>().expect("the shell printed a bad pid"));
+                pid = Some(
+                    p.trim()
+                        .parse::<i32>()
+                        .expect("the shell printed a bad pid"),
+                );
             } else if let Some(a) = line.strip_prefix("listening on ") {
                 addr = Some(a.to_owned());
             }
         }
-        let orphan = Orphan { pid, addr: addr.unwrap(), client };
+        let orphan = Orphan {
+            pid,
+            addr: addr.unwrap(),
+            client,
+        };
         let status = shell.wait().expect("failed to wait for the shell");
-        assert!(status.success(), "the shell that started the server exited with {status}");
+        assert!(
+            status.success(),
+            "the shell that started the server exited with {status}"
+        );
         (orphan, writer)
     }
 
@@ -164,7 +196,8 @@ impl Orphan {
             .send()
             .unwrap_or_else(|e| panic!("{what}: POST /plans failed: {e}"));
         assert_eq!(res.status().as_u16(), 201, "{what}: POST /plans");
-        let plan: Value = serde_json::from_str(&res.text().unwrap()).expect("POST /plans: body isn't JSON");
+        let plan: Value =
+            serde_json::from_str(&res.text().unwrap()).expect("POST /plans: body isn't JSON");
         let id = id_of(&plan);
         let res = self
             .client
@@ -197,7 +230,10 @@ impl Orphan {
         }
         let reaped_by = Instant::now() + Duration::from_secs(2);
         while !self.is_gone() {
-            assert!(Instant::now() < reaped_by, "{what}: the server stopped listening but its process stayed");
+            assert!(
+                Instant::now() < reaped_by,
+                "{what}: the server stopped listening but its process stayed"
+            );
             sleep(Duration::from_millis(10));
         }
         self.pid = None;
@@ -238,7 +274,10 @@ fn spec_1_4_keeps_serving_while_stdin_never_ends() {
         let _lock = spawn_lock();
         std::fs::File::open("/dev/zero").expect("failed to open /dev/zero")
     };
-    let mut server = Launch::new().exit_on_stdin_eof("1").stdin(Stdio::from(zero)).start();
+    let mut server = Launch::new()
+        .exit_on_stdin_eof("1")
+        .stdin(Stdio::from(zero))
+        .start();
     let since = Instant::now();
     while since.elapsed() < 2 * STAYS_UP_FOR {
         server.process.assert_running("stdin /dev/zero");
@@ -252,28 +291,52 @@ fn spec_1_4_keeps_serving_while_stdin_never_ends() {
 fn spec_1_4_keeps_running_through_a_long_wait_with_nothing_on_stdin() {
     // However long reads find nothing waiting, stdin hasn't reached end of file.
     let (pipe, pipe_writer) = pipe_pair();
-    pipe.set_nonblocking(true).expect("failed to make the pipe non-blocking");
+    pipe.set_nonblocking(true)
+        .expect("failed to make the pipe non-blocking");
     let (socket, socket_peer) = socket_pair();
-    socket.set_nonblocking(true).expect("failed to make the socket non-blocking");
+    socket
+        .set_nonblocking(true)
+        .expect("failed to make the socket non-blocking");
     let mut servers = vec![
-        ("blocking stdin pipe", Launch::new().exit_on_stdin_eof("1").stdin_pipe().start(), None),
-        ("non-blocking stdin pipe", start_exiting(pipe), Some(OwnedFd::from(pipe_writer))),
-        ("non-blocking stdin socket", start_exiting(socket), Some(OwnedFd::from(socket_peer))),
+        (
+            "blocking stdin pipe",
+            Launch::new().exit_on_stdin_eof("1").stdin_pipe().start(),
+            None,
+        ),
+        (
+            "non-blocking stdin pipe",
+            start_exiting(pipe),
+            Some(OwnedFd::from(pipe_writer)),
+        ),
+        (
+            "non-blocking stdin socket",
+            start_exiting(socket),
+            Some(OwnedFd::from(socket_peer)),
+        ),
     ];
     let since = Instant::now();
     while since.elapsed() < LONG_IDLE {
         sleep(Duration::from_millis(200));
         for (what, server, _) in &mut servers {
-            server.process.assert_running(&format!("{what}, nothing written for {:?}", since.elapsed()));
+            server.process.assert_running(&format!(
+                "{what}, nothing written for {:?}",
+                since.elapsed()
+            ));
         }
     }
     for (what, server, writer) in &mut servers {
-        assert_serving(server, &format!("{what}, after {LONG_IDLE:?} with nothing written"));
+        assert_serving(
+            server,
+            &format!("{what}, after {LONG_IDLE:?} with nothing written"),
+        );
         match writer.take() {
             Some(writer) => drop(writer),
             None => server.process.close_stdin(),
         }
-        server.process.assert_exits_with_0(EXIT_WITHIN, &format!("{what}, after {LONG_IDLE:?}, then closed"));
+        server.process.assert_exits_with_0(
+            EXIT_WITHIN,
+            &format!("{what}, after {LONG_IDLE:?}, then closed"),
+        );
     }
 }
 
@@ -304,7 +367,9 @@ fn assert_exits_after_a_flood(mut server: Server, mut writer: impl Write + AsFd,
     }
     fill(&mut writer);
     drop(writer);
-    server.process.assert_exits_with_0(EXIT_WITHIN, &format!("{what}, full when it closed"));
+    server
+        .process
+        .assert_exits_with_0(EXIT_WITHIN, &format!("{what}, full when it closed"));
 }
 
 #[test]
@@ -317,7 +382,9 @@ fn spec_1_4_exits_within_one_second_when_a_full_stdin_pipe_closes() {
 #[test]
 fn spec_1_4_exits_within_one_second_when_a_full_non_blocking_stdin_pipe_closes() {
     let (reader, writer) = pipe_pair();
-    reader.set_nonblocking(true).expect("failed to make the pipe non-blocking");
+    reader
+        .set_nonblocking(true)
+        .expect("failed to make the pipe non-blocking");
     let server = start_exiting(reader);
     assert_exits_after_a_flood(server, writer, "non-blocking stdin pipe");
 }
@@ -344,8 +411,10 @@ fn spec_1_4_variables_with_other_names_dont_enable_exiting() {
         "EXIT_ON_STDIN_EOF",
         "_MYBUDGET_EXIT_ON_STDIN_EOF",
     ];
-    let mut servers: Vec<(Server, &str)> =
-        names.iter().map(|&name| (Launch::new().env(name, "1").stdin_pipe().start(), name)).collect();
+    let mut servers: Vec<(Server, &str)> = names
+        .iter()
+        .map(|&name| (Launch::new().env(name, "1").stdin_pipe().start(), name))
+        .collect();
     for (server, _) in &mut servers {
         server.process.write_stdin(b"text\n");
         server.process.close_stdin();

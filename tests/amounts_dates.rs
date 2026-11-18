@@ -40,8 +40,16 @@ fn spec_3_7_accepts_integer_amounts_in_range() {
         let res = post_amount(&server, &plan, raw);
         assert_status(&res, 201, &format!("starting_balance {raw}"));
         let account = res.json();
-        assert_eq!(account["balance"], json!(value), "starting_balance {raw}: {account}");
-        assert_eq!(account["cleared_balance"], json!(value), "starting_balance {raw}: {account}");
+        assert_eq!(
+            account["balance"],
+            json!(value),
+            "starting_balance {raw}: {account}"
+        );
+        assert_eq!(
+            account["cleared_balance"],
+            json!(value),
+            "starting_balance {raw}: {account}"
+        );
     }
     assert_eq!(account_count(&server, &plan), 8);
 }
@@ -63,7 +71,11 @@ fn spec_3_7_rejects_amounts_out_of_range() {
         "18446744073709551616",
         "100000000000000000000000000000",
     ] {
-        assert_status(&post_amount(&server, &plan, raw), 400, &format!("starting_balance {raw}"));
+        assert_status(
+            &post_amount(&server, &plan, raw),
+            400,
+            &format!("starting_balance {raw}"),
+        );
     }
     assert_eq!(account_count(&server, &plan), 0);
 }
@@ -91,7 +103,11 @@ fn spec_3_7_rejects_amounts_with_fraction_or_exponent() {
         "1e12",
         "12340e0",
     ] {
-        assert_status(&post_amount(&server, &plan, raw), 400, &format!("starting_balance {raw}"));
+        assert_status(
+            &post_amount(&server, &plan, raw),
+            400,
+            &format!("starting_balance {raw}"),
+        );
     }
     assert_eq!(account_count(&server, &plan), 0);
 }
@@ -100,8 +116,18 @@ fn spec_3_7_rejects_amounts_with_fraction_or_exponent() {
 fn spec_3_7_rejects_amounts_that_are_not_numbers() {
     let server = Server::start();
     let plan = server.plan_id("Household");
-    for raw in [r#""1000""#, r#""12.34""#, "true", "[1000]", r#"{"milliunits": 1000}"#] {
-        assert_status(&post_amount(&server, &plan, raw), 400, &format!("starting_balance {raw}"));
+    for raw in [
+        r#""1000""#,
+        r#""12.34""#,
+        "true",
+        "[1000]",
+        r#"{"milliunits": 1000}"#,
+    ] {
+        assert_status(
+            &post_amount(&server, &plan, raw),
+            400,
+            &format!("starting_balance {raw}"),
+        );
     }
     assert_eq!(account_count(&server, &plan), 0);
 }
@@ -141,12 +167,19 @@ fn spec_3_7_negative_zero_means_zero() {
         let res = server.request_raw("POST", &url, body);
         assert_status(&res, 201, &format!("POST {body}"));
         let account = res.json();
-        let id = account["id"].as_str().unwrap_or_else(|| panic!("no id in {account}")).to_owned();
+        let id = account["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no id in {account}"))
+            .to_owned();
         let got = server.get(&format!("{url}/{id}"));
         assert_status(&got, 200, &format!("GET the account from {body}"));
         for (what, account) in [("POST", account), ("GET", got.json())] {
             for field in ["balance", "cleared_balance", "uncleared_balance"] {
-                assert_eq!(account[field], json!(0), "{what} after {body}: {field} in {account}");
+                assert_eq!(
+                    account[field],
+                    json!(0),
+                    "{what} after {body}: {field} in {account}"
+                );
             }
         }
         ids.push(id);
@@ -156,10 +189,18 @@ fn spec_3_7_negative_zero_means_zero() {
         payees.iter().all(|p| p["name"] != "Starting Balance"),
         "a -0 starting balance made a transaction: {payees:?}"
     );
-    assert_eq!(payees.len(), ids.len(), "expected only transfer payees: {payees:?}");
+    assert_eq!(
+        payees.len(),
+        ids.len(),
+        "expected only transfer payees: {payees:?}"
+    );
     for id in ids {
         let res = server.delete(&format!("{url}/{id}"));
-        assert_status(&res, 204, &format!("DELETE account {id} (a -0 starting balance is no transaction)"));
+        assert_status(
+            &res,
+            204,
+            &format!("DELETE account {id} (a -0 starting balance is no transaction)"),
+        );
     }
     assert_eq!(account_count(&server, &plan), 0);
 }
@@ -199,8 +240,20 @@ fn spec_3_8_accepts_real_dates_in_range() {
 fn spec_3_8_rejects_dates_out_of_range() {
     let server = Server::start();
     let plan = server.plan_id("Household");
-    for date in ["1899-12-31", "1899-01-01", "3000-01-01", "0000-01-01", "0001-01-01", "1000-06-15", "9999-12-31"] {
-        assert_status(&post_date(&server, &plan, date), 400, &format!("starting_date {date}"));
+    for date in [
+        "1899-12-31",
+        "1899-01-01",
+        "3000-01-01",
+        "0000-01-01",
+        "0001-01-01",
+        "1000-06-15",
+        "9999-12-31",
+    ] {
+        assert_status(
+            &post_date(&server, &plan, date),
+            400,
+            &format!("starting_date {date}"),
+        );
     }
     assert_eq!(account_count(&server, &plan), 0);
 }
@@ -226,7 +279,11 @@ fn spec_3_8_rejects_dates_that_do_not_exist() {
         "2026-01-32",
         "2026-99-99",
     ] {
-        assert_status(&post_date(&server, &plan, date), 400, &format!("starting_date {date}"));
+        assert_status(
+            &post_date(&server, &plan, date),
+            400,
+            &format!("starting_date {date}"),
+        );
     }
     assert_eq!(account_count(&server, &plan), 0);
 }
@@ -278,7 +335,11 @@ fn spec_3_8_rejects_dates_not_written_yyyy_mm_dd() {
         "2026−10−01",
         "abcd-ef-gh",
     ] {
-        assert_status(&post_date(&server, &plan, date), 400, &format!("starting_date {date:?}"));
+        assert_status(
+            &post_date(&server, &plan, date),
+            400,
+            &format!("starting_date {date:?}"),
+        );
     }
     assert_eq!(account_count(&server, &plan), 0);
 }
@@ -288,9 +349,19 @@ fn spec_3_8_rejects_dates_that_are_not_strings() {
     let server = Server::start();
     let plan = server.plan_id("Household");
     let url = format!("/plans/{plan}/accounts");
-    for date in [json!(20261001), json!(2026), json!(true), json!(["2026-10-01"]), json!({"date": "2026-10-01"})] {
+    for date in [
+        json!(20261001),
+        json!(2026),
+        json!(true),
+        json!(["2026-10-01"]),
+        json!({"date": "2026-10-01"}),
+    ] {
         let body = json!({"name": "Checking", "type": "checking", "starting_balance": 1000, "starting_date": date});
-        assert_status(&server.post(&url, &body), 400, &format!("starting_date {date}"));
+        assert_status(
+            &server.post(&url, &body),
+            400,
+            &format!("starting_date {date}"),
+        );
     }
     assert_eq!(account_count(&server, &plan), 0);
 }

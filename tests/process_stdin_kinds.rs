@@ -35,9 +35,16 @@ fn assert_serving(server: &Server, what: &str) {
     assert_eq!(res.text(), "ok", "{what}: GET /health");
     let plan = server.create_plan(&json!({"name": "Household"}));
     let id = id_of(&plan);
-    assert_eq!(str_field(&server.get_json(&format!("/plans/{id}")), "name"), "Household", "{what}");
+    assert_eq!(
+        str_field(&server.get_json(&format!("/plans/{id}")), "name"),
+        "Household",
+        "{what}"
+    );
     let plans = server.list("/plans");
-    assert!(plans.iter().any(|p| p["id"] == plan["id"]), "{what}: GET /plans lacks {plan}: {plans:?}");
+    assert!(
+        plans.iter().any(|p| p["id"] == plan["id"]),
+        "{what}: GET /plans lacks {plan}: {plans:?}"
+    );
 }
 
 /// A connected pair of Unix sockets: the server's stdin and the end the test holds.
@@ -63,7 +70,10 @@ fn as_stdin(stream: UnixStream) -> Stdio {
 
 /// Starts a server with `MYBUDGET_EXIT_ON_STDIN_EOF=1` and stdin `stdin`.
 fn start_exiting(stdin: UnixStream) -> Server {
-    Launch::new().exit_on_stdin_eof("1").stdin(as_stdin(stdin)).start()
+    Launch::new()
+        .exit_on_stdin_eof("1")
+        .stdin(as_stdin(stdin))
+        .start()
 }
 
 #[test]
@@ -71,33 +81,49 @@ fn spec_1_4_keeps_serving_while_a_non_blocking_stdin_pipe_stays_open() {
     // The pipe is open, so stdin hasn't reached end of file, though a read from it finds
     // nothing yet and, the descriptor being non-blocking, returns at once.
     let (reader, mut writer) = pipe_pair();
-    reader.set_nonblocking(true).expect("failed to make the pipe non-blocking");
+    reader
+        .set_nonblocking(true)
+        .expect("failed to make the pipe non-blocking");
     let mut server = start_exiting(reader);
     sleep(STAYS_UP_FOR);
-    server.process.assert_running("non-blocking stdin pipe open, nothing written");
+    server
+        .process
+        .assert_running("non-blocking stdin pipe open, nothing written");
     assert_serving(&server, "non-blocking stdin pipe open, nothing written");
     writer.write_all(b"some text\n").unwrap();
     sleep(STAYS_UP_FOR);
-    server.process.assert_running("non-blocking stdin pipe open, after text");
+    server
+        .process
+        .assert_running("non-blocking stdin pipe open, after text");
     assert_serving(&server, "non-blocking stdin pipe open, after text");
     drop(writer);
-    server.process.assert_exits_with_0(EXIT_WITHIN, "after the non-blocking stdin pipe closed");
+    server
+        .process
+        .assert_exits_with_0(EXIT_WITHIN, "after the non-blocking stdin pipe closed");
 }
 
 #[test]
 fn spec_1_4_keeps_serving_while_a_non_blocking_stdin_socket_stays_open() {
     let (stdin, mut peer) = socket_pair();
-    stdin.set_nonblocking(true).expect("failed to make the socket non-blocking");
+    stdin
+        .set_nonblocking(true)
+        .expect("failed to make the socket non-blocking");
     let mut server = start_exiting(stdin);
     sleep(STAYS_UP_FOR);
-    server.process.assert_running("non-blocking stdin socket open, nothing written");
+    server
+        .process
+        .assert_running("non-blocking stdin socket open, nothing written");
     assert_serving(&server, "non-blocking stdin socket open, nothing written");
     peer.write_all(b"some text\n").unwrap();
     sleep(STAYS_UP_FOR);
-    server.process.assert_running("non-blocking stdin socket open, after text");
+    server
+        .process
+        .assert_running("non-blocking stdin socket open, after text");
     assert_serving(&server, "non-blocking stdin socket open, after text");
     drop(peer);
-    server.process.assert_exits_with_0(EXIT_WITHIN, "after the non-blocking stdin socket closed");
+    server
+        .process
+        .assert_exits_with_0(EXIT_WITHIN, "after the non-blocking stdin socket closed");
 }
 
 #[test]
@@ -109,9 +135,13 @@ fn spec_1_4_exits_with_status_0_when_a_stdin_socket_is_closed() {
     assert_serving(&server, "stdin socket open");
     peer.write_all(b"exit\nsome text").unwrap();
     sleep(Duration::from_millis(300));
-    server.process.assert_running("stdin socket open, after text");
+    server
+        .process
+        .assert_running("stdin socket open, after text");
     drop(peer);
-    server.process.assert_exits_with_0(EXIT_WITHIN, "after the stdin socket closed");
+    server
+        .process
+        .assert_exits_with_0(EXIT_WITHIN, "after the stdin socket closed");
 }
 
 #[test]
@@ -121,8 +151,12 @@ fn spec_1_4_exits_with_status_0_when_a_stdin_socket_is_shut_down_for_writing() {
     let mut server = start_exiting(stdin);
     assert_serving(&server, "stdin socket open");
     server.process.assert_running("stdin socket open");
-    peer.shutdown(Shutdown::Write).expect("failed to shut the socket down for writing");
-    server.process.assert_exits_with_0(EXIT_WITHIN, "after the stdin socket's peer shut down writing");
+    peer.shutdown(Shutdown::Write)
+        .expect("failed to shut the socket down for writing");
+    server.process.assert_exits_with_0(
+        EXIT_WITHIN,
+        "after the stdin socket's peer shut down writing",
+    );
     drop(peer);
 }
 
@@ -133,7 +167,8 @@ impl TempFile {
     fn new(tag: &str, contents: &[u8]) -> TempFile {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
-        let path = std::env::temp_dir().join(format!("mybudget-stdin-{}-{tag}-{n}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("mybudget-stdin-{}-{tag}-{n}", std::process::id()));
         std::fs::write(&path, contents).expect("failed to write a temporary file");
         TempFile(path)
     }
@@ -159,14 +194,20 @@ fn spec_1_4_exits_with_status_0_when_stdin_is_a_file() {
     contents.extend(std::iter::repeat_n(b'x', 256 * 1024));
     contents.extend_from_slice(b"\nno newline at the end");
     let file = TempFile::new("exits", &contents);
-    let mut process = Launch::new().exit_on_stdin_eof("1").stdin(Stdio::from(file.open())).spawn();
+    let mut process = Launch::new()
+        .exit_on_stdin_eof("1")
+        .stdin(Stdio::from(file.open()))
+        .spawn();
     process.assert_exits_with_0(STARTUP_AND_EXIT_WITHIN, "stdin a regular file");
 }
 
 #[test]
 fn spec_1_4_exits_with_status_0_when_stdin_is_an_empty_file() {
     let file = TempFile::new("empty", b"");
-    let mut process = Launch::new().exit_on_stdin_eof("1").stdin(Stdio::from(file.open())).spawn();
+    let mut process = Launch::new()
+        .exit_on_stdin_eof("1")
+        .stdin(Stdio::from(file.open()))
+        .spawn();
     process.assert_exits_with_0(STARTUP_AND_EXIT_WITHIN, "stdin an empty regular file");
 }
 
@@ -176,7 +217,9 @@ fn spec_1_4_exits_with_status_0_when_stdin_is_an_empty_file() {
 fn assert_never_reads_stdin_file(value: Option<&str>) {
     let file = TempFile::new("unread", b"exit\nsome text the server must not read\n");
     let stdin = file.open();
-    let mut probe = stdin.try_clone().expect("failed to duplicate the file descriptor");
+    let mut probe = stdin
+        .try_clone()
+        .expect("failed to duplicate the file descriptor");
     let launch = Launch::new().stdin(Stdio::from(stdin));
     let launch = match value {
         Some(v) => launch.exit_on_stdin_eof(v),
@@ -187,8 +230,13 @@ fn assert_never_reads_stdin_file(value: Option<&str>) {
     sleep(STAYS_UP_FOR);
     server.process.assert_running(&what);
     assert_serving(&server, &what);
-    let offset = probe.stream_position().expect("failed to read the file offset");
-    assert_eq!(offset, 0, "{what}: stdin's offset moved to {offset}, so the server read its stdin");
+    let offset = probe
+        .stream_position()
+        .expect("failed to read the file offset");
+    assert_eq!(
+        offset, 0,
+        "{what}: stdin's offset moved to {offset}, so the server read its stdin"
+    );
 }
 
 #[test]
@@ -250,7 +298,13 @@ fn spec_1_4_exits_with_status_0_while_requests_are_in_flight() {
         let _ = worker.join();
     }
     match status {
-        Some(status) => assert_eq!(status.code(), Some(0), "under load, after stdin closed: exited with {status}"),
-        None => panic!("under load, after stdin closed: the server was still running after {EXIT_WITHIN:?}"),
+        Some(status) => assert_eq!(
+            status.code(),
+            Some(0),
+            "under load, after stdin closed: exited with {status}"
+        ),
+        None => panic!(
+            "under load, after stdin closed: the server was still running after {EXIT_WITHIN:?}"
+        ),
     }
 }

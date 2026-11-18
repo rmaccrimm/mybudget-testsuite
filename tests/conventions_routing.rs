@@ -2,7 +2,9 @@
 //! response carries besides its status, and which endpoints read the transaction list's
 //! query parameters.
 
-use mybudget_testsuite::{Budget, Server, assert_matches, assert_status, entry_path, id_of, json, month_path, spec_fields};
+use mybudget_testsuite::{
+    Budget, Server, assert_matches, assert_status, entry_path, id_of, json, month_path, spec_fields,
+};
 
 /// The plan's paths that take `GET`, with the status `GET` gives each: one of every kind
 /// of object, a month and a month entry, things that don't exist, and requests that are
@@ -21,7 +23,10 @@ fn get_paths(server: &Server, b: &Budget) -> Vec<(String, u16)> {
         (b.path(&format!("/categories/{}", b.groceries)), 200),
         (b.path(&format!("/category_groups/{}", b.group)), 200),
         (b.path("/transactions"), 200),
-        (b.path("/transactions?approved=true&since_date=2026-10-01"), 200),
+        (
+            b.path("/transactions?approved=true&since_date=2026-10-01"),
+            200,
+        ),
         (b.txn_path(&txn), 200),
         (month_path(&b.plan, "2026-10"), 200),
         (entry_path(&b.plan, "2026-10", &b.groceries), 200),
@@ -44,18 +49,31 @@ fn spec_3_4_head_gets_the_get_content_type() {
     for (path, status) in get_paths(&server, &b) {
         let get = server.get(&path);
         assert_status(&get, status, &format!("GET {path}"));
-        assert!(get.is_json_content_type(), "GET {path}: Content-Type {:?}", get.content_type);
+        assert!(
+            get.is_json_content_type(),
+            "GET {path}: Content-Type {:?}",
+            get.content_type
+        );
         let head = server.head(&path);
         assert_status(&head, status, &format!("HEAD {path}"));
-        assert!(head.body.is_empty(), "HEAD {path} returned a body: {:?}", head.text());
-        assert_eq!(head.content_type, get.content_type, "HEAD {path} has another Content-Type than GET");
+        assert!(
+            head.body.is_empty(),
+            "HEAD {path} returned a body: {:?}",
+            head.text()
+        );
+        assert_eq!(
+            head.content_type, get.content_type,
+            "HEAD {path} has another Content-Type than GET"
+        );
     }
 }
 
 /// Path segments made of characters a URL path may hold without percent-encoding, none of
 /// which a generated id ever has (3.5).
-const ODD_SEGMENTS: [&str; 16] =
-    ["a.b", "a~b", "a:b", "a@b", "a!b", "a$b", "a'b", "a(b)", "a*b", "a+b", "a,b", "a;b", "a=b", ":plan", "*", "a&b"];
+const ODD_SEGMENTS: [&str; 16] = [
+    "a.b", "a~b", "a:b", "a@b", "a!b", "a$b", "a'b", "a(b)", "a*b", "a+b", "a,b", "a;b", "a=b",
+    ":plan", "*", "a&b",
+];
 
 #[test]
 fn spec_3_4_odd_ids_in_paths_name_nothing() {
@@ -77,7 +95,11 @@ fn spec_3_4_odd_ids_in_paths_name_nothing() {
             mybudget_testsuite::assert_error(&res, 404, &format!("GET {path}"));
             let res = server.patch(&path, &json!({}));
             // Every one of these paths takes PATCH except the accounts list, which doesn't (405).
-            let want = if path.ends_with("/accounts") { 405 } else { 404 };
+            let want = if path.ends_with("/accounts") {
+                405
+            } else {
+                404
+            };
             mybudget_testsuite::assert_error(&res, want, &format!("PATCH {path}"));
             let res = server.request_raw("PUT", &path, "{}");
             mybudget_testsuite::assert_error(&res, 405, &format!("PUT {path}"));
@@ -105,16 +127,31 @@ fn spec_3_6_single_transaction_requests_ignore_list_query_parameters() {
     let res = server.get(&format!("{url}{query}"));
     assert_status(&res, 200, "GET one with the list's parameters");
     assert_eq!(spec_fields(&res.json()), spec_fields(&plain));
-    assert_status(&server.head(&format!("{url}{query}")), 200, "HEAD one with the list's parameters");
+    assert_status(
+        &server.head(&format!("{url}{query}")),
+        200,
+        "HEAD one with the list's parameters",
+    );
 
     let res = server.patch(&format!("{url}{query}"), &json!({"memo": "kept"}));
     assert_status(&res, 200, "PATCH with the list's parameters");
-    assert_matches(&res.json(), &json!({"id": id, "memo": "kept", "amount": -100}), "PATCH with the list's parameters");
+    assert_matches(
+        &res.json(),
+        &json!({"id": id, "memo": "kept", "amount": -100}),
+        "PATCH with the list's parameters",
+    );
 
-    let res = server.get(&format!("{}{query}", entry_path(&b.plan, "2026-10", &b.groceries)));
+    let res = server.get(&format!(
+        "{}{query}",
+        entry_path(&b.plan, "2026-10", &b.groceries)
+    ));
     assert_status(&res, 200, "GET month entry with the list's parameters");
     assert_matches(&res.json(), &json!({"activity": -100}), "month entry");
 
-    assert_status(&server.delete(&format!("{url}{query}")), 204, "DELETE with the list's parameters");
+    assert_status(
+        &server.delete(&format!("{url}{query}")),
+        204,
+        "DELETE with the list's parameters",
+    );
     assert_status(&server.get(&url), 404, "GET after DELETE");
 }

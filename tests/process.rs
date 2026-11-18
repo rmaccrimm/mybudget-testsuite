@@ -10,7 +10,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use mybudget_testsuite::{
-    EXIT_ON_STDIN_EOF, Launch, Server, assert_status, id_of, json, read_response, spawn_lock, str_field,
+    EXIT_ON_STDIN_EOF, Launch, Server, assert_status, id_of, json, read_response, spawn_lock,
+    str_field,
 };
 
 /// How soon after its stdin reaches end of file the server must have exited.
@@ -32,9 +33,16 @@ fn assert_serving(server: &Server, what: &str) {
     assert_eq!(res.text(), "ok", "{what}: GET /health");
     let plan = server.create_plan(&json!({"name": "Household"}));
     let id = id_of(&plan);
-    assert_eq!(str_field(&server.get_json(&format!("/plans/{id}")), "name"), "Household", "{what}");
+    assert_eq!(
+        str_field(&server.get_json(&format!("/plans/{id}")), "name"),
+        "Household",
+        "{what}"
+    );
     let plans = server.list("/plans");
-    assert!(plans.iter().any(|p| p["id"] == plan["id"]), "{what}: GET /plans lacks {plan}: {plans:?}");
+    assert!(
+        plans.iter().any(|p| p["id"] == plan["id"]),
+        "{what}: GET /plans lacks {plan}: {plans:?}"
+    );
 }
 
 /// Starts a server with `MYBUDGET_EXIT_ON_STDIN_EOF=1` and stdin a pipe the test holds.
@@ -48,7 +56,9 @@ fn spec_1_4_exits_with_status_0_when_stdin_is_closed() {
     assert_serving(&server, "before stdin closes");
     server.process.assert_running("while stdin is open");
     server.process.close_stdin();
-    server.process.assert_exits_with_0(EXIT_WITHIN, "after stdin closed");
+    server
+        .process
+        .assert_exits_with_0(EXIT_WITHIN, "after stdin closed");
 }
 
 #[test]
@@ -61,7 +71,9 @@ fn spec_1_4_keeps_serving_while_stdin_stays_open() {
     server.process.assert_running("stdin open, after requests");
     assert_serving(&server, "stdin open, after requests");
     server.process.close_stdin();
-    server.process.assert_exits_with_0(EXIT_WITHIN, "after stdin closed");
+    server
+        .process
+        .assert_exits_with_0(EXIT_WITHIN, "after stdin closed");
 }
 
 #[test]
@@ -89,7 +101,9 @@ fn spec_1_4_ignores_text_read_from_stdin() {
     server.process.assert_running("after text on stdin");
     assert_serving(&server, "after text on stdin");
     server.process.close_stdin();
-    server.process.assert_exits_with_0(EXIT_WITHIN, "after stdin closed");
+    server
+        .process
+        .assert_exits_with_0(EXIT_WITHIN, "after stdin closed");
 }
 
 #[test]
@@ -97,16 +111,22 @@ fn spec_1_4_ignores_bytes_on_stdin_that_arent_utf8() {
     let mut server = start_exiting();
     server.process.write_stdin(b"before \xff\xfe\x80 after\n");
     sleep(Duration::from_millis(30));
-    server.process.write_stdin(b"\xc3\x28\xa0\xa1\n\xed\xa0\x80\n\xf0\x28\x8c\x28");
+    server
+        .process
+        .write_stdin(b"\xc3\x28\xa0\xa1\n\xed\xa0\x80\n\xf0\x28\x8c\x28");
     sleep(STAYS_UP_FOR);
-    server.process.assert_running("after bytes that aren't UTF-8 on stdin");
+    server
+        .process
+        .assert_running("after bytes that aren't UTF-8 on stdin");
     assert_serving(&server, "after bytes that aren't UTF-8 on stdin");
     server.process.write_stdin(b"more text\n");
     sleep(Duration::from_millis(300));
     server.process.assert_running("after more text on stdin");
     assert_serving(&server, "after more text on stdin");
     server.process.close_stdin();
-    server.process.assert_exits_with_0(EXIT_WITHIN, "after stdin closed");
+    server
+        .process
+        .assert_exits_with_0(EXIT_WITHIN, "after stdin closed");
 }
 
 #[test]
@@ -115,7 +135,9 @@ fn spec_1_4_exits_with_status_0_when_written_text_is_followed_by_eof() {
     // The text and the end of file arrive together.
     server.process.write_stdin(b"one line\nand a partial one");
     server.process.close_stdin();
-    server.process.assert_exits_with_0(EXIT_WITHIN, "after text, then stdin closed");
+    server
+        .process
+        .assert_exits_with_0(EXIT_WITHIN, "after text, then stdin closed");
 }
 
 #[test]
@@ -125,14 +147,22 @@ fn spec_1_4_exits_within_one_second_despite_idle_keep_alive_connections() {
     assert_serving(&server, "before stdin closes");
     // So does this one, after a complete exchange.
     let mut conn = server.connect();
-    conn.write_all(format!("GET /health HTTP/1.1\r\nHost: {}\r\n\r\n", server.addr()).as_bytes()).unwrap();
+    conn.write_all(format!("GET /health HTTP/1.1\r\nHost: {}\r\n\r\n", server.addr()).as_bytes())
+        .unwrap();
     let res = read_response(&mut conn);
-    assert_eq!((res.status, res.text().as_str()), (200, "ok"), "GET /health over a kept-alive connection");
+    assert_eq!(
+        (res.status, res.text().as_str()),
+        (200, "ok"),
+        "GET /health over a kept-alive connection"
+    );
     // And this one never sent anything.
     let _silent = server.connect();
     sleep(Duration::from_millis(200));
     server.process.close_stdin();
-    server.process.assert_exits_with_0(EXIT_WITHIN, "with idle connections open, after stdin closed");
+    server.process.assert_exits_with_0(
+        EXIT_WITHIN,
+        "with idle connections open, after stdin closed",
+    );
 }
 
 #[test]
@@ -141,7 +171,8 @@ fn spec_1_4_exits_within_one_second_despite_requests_half_sent() {
     let addr = server.addr().to_owned();
     // Headers not finished.
     let mut head = server.connect();
-    head.write_all(format!("GET /health HTTP/1.1\r\nHost: {addr}\r\n").as_bytes()).unwrap();
+    head.write_all(format!("GET /health HTTP/1.1\r\nHost: {addr}\r\n").as_bytes())
+        .unwrap();
     // Headers finished, body not.
     let mut body = server.connect();
     body.write_all(
@@ -166,7 +197,9 @@ fn spec_1_4_exits_within_one_second_despite_requests_half_sent() {
     sleep(Duration::from_millis(300));
     server.process.assert_running("with requests half sent");
     server.process.close_stdin();
-    server.process.assert_exits_with_0(EXIT_WITHIN, "with requests half sent, after stdin closed");
+    server
+        .process
+        .assert_exits_with_0(EXIT_WITHIN, "with requests half sent, after stdin closed");
 }
 
 #[test]
@@ -187,24 +220,37 @@ fn spec_1_4_exits_when_the_process_holding_the_pipe_dies() {
             .spawn()
             .expect("failed to start /bin/sleep")
     };
-    let mut server = Launch::new().exit_on_stdin_eof("1").stdin(Stdio::from(reader)).start();
+    let mut server = Launch::new()
+        .exit_on_stdin_eof("1")
+        .stdin(Stdio::from(reader))
+        .start();
     sleep(Duration::from_millis(300));
-    server.process.assert_running("while the pipe's holder is alive");
+    server
+        .process
+        .assert_running("while the pipe's holder is alive");
     assert_serving(&server, "while the pipe's holder is alive");
     holder.kill().expect("failed to kill the pipe's holder");
     holder.wait().expect("failed to wait for the pipe's holder");
-    server.process.assert_exits_with_0(EXIT_WITHIN, "after the pipe's holder died");
+    server
+        .process
+        .assert_exits_with_0(EXIT_WITHIN, "after the pipe's holder died");
 }
 
 #[test]
 fn spec_1_4_exits_with_status_0_when_stdout_and_stderr_close_too() {
     // When the app that started the server dies, the pipes from the server's stdout and
     // stderr close along with its stdin.
-    let mut server = Launch::new().exit_on_stdin_eof("1").stdin_pipe().hold_output().start();
+    let mut server = Launch::new()
+        .exit_on_stdin_eof("1")
+        .stdin_pipe()
+        .hold_output()
+        .start();
     assert_serving(&server, "before the pipes close");
     server.process.close_output();
     server.process.close_stdin();
-    server.process.assert_exits_with_0(EXIT_WITHIN, "after stdout, stderr and stdin closed");
+    server
+        .process
+        .assert_exits_with_0(EXIT_WITHIN, "after stdout, stderr and stdin closed");
 }
 
 #[test]
@@ -219,14 +265,19 @@ fn spec_1_4_exits_with_status_0_when_stdin_closes_during_startup() {
     let mut process = Launch::new().exit_on_stdin_eof("1").stdin_pipe().spawn();
     process.write_stdin(b"hello\n");
     process.close_stdin();
-    process.assert_exits_with_0(STARTUP_AND_EXIT_WITHIN, "stdin closed as the server started");
+    process.assert_exits_with_0(
+        STARTUP_AND_EXIT_WITHIN,
+        "stdin closed as the server started",
+    );
 }
 
 #[test]
 fn spec_1_4_without_the_variable_serves_with_stdin_dev_null() {
     let mut server = Launch::new().start();
     sleep(STAYS_UP_FOR);
-    server.process.assert_running("variable unset, stdin /dev/null");
+    server
+        .process
+        .assert_running("variable unset, stdin /dev/null");
     let res = server.get("/health");
     assert_status(&res, 200, "GET /health");
     assert_eq!(res.text(), "ok");
@@ -239,15 +290,19 @@ fn spec_1_4_without_the_variable_stdin_closing_changes_nothing() {
     assert_serving(&server, "before stdin closes");
     server.process.close_stdin();
     sleep(STAYS_UP_FOR);
-    server.process.assert_running("variable unset, after stdin closed");
+    server
+        .process
+        .assert_running("variable unset, after stdin closed");
     assert_serving(&server, "variable unset, after stdin closed");
 }
 
 /// Starts a server for each `MYBUDGET_EXIT_ON_STDIN_EOF` value, closes their stdin, and
 /// asserts that each keeps running and serving.
 fn assert_values_dont_enable_exiting(values: &[&std::ffi::OsStr]) {
-    let mut servers: Vec<Server> =
-        values.iter().map(|v| Launch::new().exit_on_stdin_eof(v).stdin_pipe().start()).collect();
+    let mut servers: Vec<Server> = values
+        .iter()
+        .map(|v| Launch::new().exit_on_stdin_eof(v).stdin_pipe().start())
+        .collect();
     for server in &mut servers {
         server.process.write_stdin(b"text\n");
         server.process.close_stdin();
@@ -269,14 +324,19 @@ fn spec_1_4_other_values_of_the_variable_dont_enable_exiting() {
 #[test]
 fn spec_1_4_values_resembling_1_dont_enable_exiting() {
     // Arabic-Indic and fullwidth digit one last.
-    let values = ["01", "1.0", "+1", " 1", "1 ", "1\n", "\t1", "\u{661}", "\u{FF11}"];
+    let values = [
+        "01", "1.0", "+1", " 1", "1 ", "1\n", "\t1", "\u{661}", "\u{FF11}",
+    ];
     assert_values_dont_enable_exiting(&values.map(std::ffi::OsStr::new));
 }
 
 #[test]
 fn spec_1_4_a_value_that_isnt_unicode_doesnt_enable_exiting() {
     use std::os::unix::ffi::OsStrExt;
-    let values = [std::ffi::OsStr::from_bytes(b"1\xff"), std::ffi::OsStr::from_bytes(b"\xff")];
+    let values = [
+        std::ffi::OsStr::from_bytes(b"1\xff"),
+        std::ffi::OsStr::from_bytes(b"\xff"),
+    ];
     assert_values_dont_enable_exiting(&values);
 }
 
@@ -307,7 +367,10 @@ fn assert_never_reads_stdin(value: Option<&str>) {
     });
     sleep(STAYS_UP_FOR);
     let n = written.load(Ordering::SeqCst);
-    assert!(n < CAP, "{what}: {n} bytes went into the server's stdin, so it reads its stdin");
+    assert!(
+        n < CAP,
+        "{what}: {n} bytes went into the server's stdin, so it reads its stdin"
+    );
     server.process.assert_running(&what);
     assert_serving(&server, &what);
 }

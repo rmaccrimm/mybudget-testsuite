@@ -3,8 +3,8 @@
 //! Assign with cash advances and payment categories (11.7).
 
 use mybudget_testsuite::{
-    Card, CreditBudget, Server, Value, assert_error, assert_matches, assert_month_identity, assert_status,
-    credit_entry as e, entry_path, id_of, json, zero_entry as zero,
+    Card, CreditBudget, Server, Value, assert_error, assert_matches, assert_month_identity,
+    assert_status, credit_entry as e, entry_path, id_of, json, zero_entry as zero,
 };
 
 const RTA: &str = "ready_to_assign";
@@ -15,7 +15,12 @@ fn category_ids(month: &Value) -> Vec<String> {
         .as_array()
         .unwrap_or_else(|| panic!("`categories` isn't an array: {month}"))
         .iter()
-        .map(|e| e["category_id"].as_str().unwrap_or_else(|| panic!("entry without a string category_id: {e}")).to_owned())
+        .map(|e| {
+            e["category_id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("entry without a string category_id: {e}"))
+                .to_owned()
+        })
         .collect()
 }
 
@@ -35,8 +40,16 @@ fn spec_4_5_payment_category_months_of_other_plans_return_404() {
     let a = CreditBudget::new(&server);
     let b = CreditBudget::new(&server);
     let path = entry_path(&b.plan, "2026-10", &a.visa_payment);
-    assert_error(&server.get(&path), 404, "GET another plan's payment category");
-    assert_error(&server.patch(&path, &json!({"assigned": 1000})), 404, "PATCH another plan's payment category");
+    assert_error(
+        &server.get(&path),
+        404,
+        "GET another plan's payment category",
+    );
+    assert_error(
+        &server.patch(&path, &json!({"assigned": 1000})),
+        404,
+        "PATCH another plan's payment category",
+    );
     assert_eq!(a.entry(&server, "2026-10", &a.visa_payment)["assigned"], 0);
 }
 
@@ -47,8 +60,14 @@ fn spec_7_8_hidden_payment_categories_take_part_in_months() {
     let server = Server::start();
     let b = CreditBudget::new(&server);
     let (vp, lp, g, h) = (&b.visa_payment, &b.line_payment, &b.groceries, &b.household);
-    server.patch_ok(&format!("/plans/{}/categories/{vp}", b.plan), &json!({"hidden": true}));
-    server.patch_ok(&format!("/plans/{}/categories/{g}", b.plan), &json!({"hidden": true}));
+    server.patch_ok(
+        &format!("/plans/{}/categories/{vp}", b.plan),
+        &json!({"hidden": true}),
+    );
+    server.patch_ok(
+        &format!("/plans/{}/categories/{g}", b.plan),
+        &json!({"hidden": true}),
+    );
     b.txn(&server, &b.checking, "2026-10-01", 500000, RTA);
     b.assign(&server, "2026-10", g, 100000);
     b.assign(&server, "2026-10", vp, 20000);
@@ -56,10 +75,19 @@ fn spec_7_8_hidden_payment_categories_take_part_in_months() {
     let october = b.check(
         &server,
         "2026-10",
-        [e(vp, 20000, 60000, 80000, 0, 0), zero(lp), e(g, 100000, -60000, 40000, 0, 0), zero(h)],
+        [
+            e(vp, 20000, 60000, 80000, 0, 0),
+            zero(lp),
+            e(g, 100000, -60000, 40000, 0, 0),
+            zero(h),
+        ],
         "hidden",
     );
-    assert_matches(&october, &json!({"assigned": 120000, "activity": -60000, "ready_to_assign": 380000}), "hidden");
+    assert_matches(
+        &october,
+        &json!({"assigned": 120000, "activity": -60000, "ready_to_assign": 380000}),
+        "hidden",
+    );
 }
 
 // ---- 11.1 ----
@@ -80,10 +108,19 @@ fn spec_11_1_lines_in_credit_accounts_count() {
     let october = b.check(
         &server,
         "2026-10",
-        [zero(vp), zero(lp), e(g, 0, -65000, -65000, 10000, 55000), e(h, 0, -10000, -10000, 0, 10000)],
+        [
+            zero(vp),
+            zero(lp),
+            e(g, 0, -65000, -65000, 10000, 55000),
+            e(h, 0, -10000, -10000, 0, 10000),
+        ],
         "credit lines",
     );
-    assert_matches(&october, &json!({"activity": -75000, "income": 0}), "October");
+    assert_matches(
+        &october,
+        &json!({"activity": -75000, "income": 0}),
+        "October",
+    );
 }
 
 #[test]
@@ -94,10 +131,23 @@ fn spec_11_1_lines_in_closed_credit_accounts_count() {
     b.assign(&server, "2026-10", g, 100000);
     b.txn(&server, &b.visa, "2026-10-05", -50000, g);
     b.transfer(&server, &b.checking, &b.visa, "2026-10-20", -50000);
-    let closed = server.patch_ok(&format!("/plans/{}/accounts/{}", b.plan, b.visa.id), &json!({"closed": true}));
+    let closed = server.patch_ok(
+        &format!("/plans/{}/accounts/{}", b.plan, b.visa.id),
+        &json!({"closed": true}),
+    );
     assert_eq!(closed["closed"], true);
     b.txn(&server, &b.visa, "2026-10-25", -10000, g);
-    b.check(&server, "2026-10", [e(vp, 0, 10000, 10000, 0, 0), zero(lp), e(g, 100000, -60000, 40000, 0, 0), zero(h)], "closed");
+    b.check(
+        &server,
+        "2026-10",
+        [
+            e(vp, 0, 10000, 10000, 0, 0),
+            zero(lp),
+            e(g, 100000, -60000, 40000, 0, 0),
+            zero(h),
+        ],
+        "closed",
+    );
 }
 
 #[test]
@@ -109,18 +159,31 @@ fn spec_11_1_unapproved_and_uncleared_credit_lines_count() {
     let post = |body: Value| {
         server.create_transaction(&b.plan, &body);
     };
-    post(json!({"account_id": b.visa.id, "date": "2026-10-05", "amount": -30000, "category_id": g,
-                "approved": false, "cleared": "uncleared"}));
-    post(json!({"account_id": b.line.id, "date": "2026-10-06", "amount": -10000, "category_id": h,
-                "approved": false, "flag_color": "red"}));
-    post(json!({"account_id": b.checking.id, "date": "2026-10-07", "amount": -20000, "payee_id": b.visa.payee,
-                "approved": false, "cleared": "reconciled"}));
-    post(json!({"account_id": b.wallet.id, "date": "2026-10-08", "amount": 5000, "payee_id": b.line.payee,
-                "approved": false}));
+    post(
+        json!({"account_id": b.visa.id, "date": "2026-10-05", "amount": -30000, "category_id": g,
+                "approved": false, "cleared": "uncleared"}),
+    );
+    post(
+        json!({"account_id": b.line.id, "date": "2026-10-06", "amount": -10000, "category_id": h,
+                "approved": false, "flag_color": "red"}),
+    );
+    post(
+        json!({"account_id": b.checking.id, "date": "2026-10-07", "amount": -20000, "payee_id": b.visa.payee,
+                "approved": false, "cleared": "reconciled"}),
+    );
+    post(
+        json!({"account_id": b.wallet.id, "date": "2026-10-08", "amount": 5000, "payee_id": b.line.payee,
+                "approved": false}),
+    );
     b.check(
         &server,
         "2026-10",
-        [e(vp, 0, 10000, 10000, 0, 0), zero(lp), e(g, 30000, -30000, 0, 0, 0), e(h, 0, -10000, -10000, 0, 10000)],
+        [
+            e(vp, 0, 10000, 10000, 0, 0),
+            zero(lp),
+            e(g, 30000, -30000, 0, 0, 0),
+            e(h, 0, -10000, -10000, 0, 10000),
+        ],
         "unapproved",
     );
     assert_eq!(b.month(&server, "2026-10")["cash_advances"], 5000);
@@ -135,11 +198,31 @@ fn spec_11_2_payment_categories_take_assignments() {
     let (vp, lp, g) = (&b.visa_payment, &b.line_payment, &b.groceries);
     b.assign(&server, "2026-10", g, 40000);
     b.txn(&server, &b.visa, "2026-10-05", -40000, g);
-    assert_matches(&b.assign(&server, "2026-10", vp, 25000), &e(vp, 25000, 40000, 65000, 0, 0), "PATCH Visa's October");
-    assert_matches(&b.assign(&server, "2026-11", vp, -5000), &e(vp, -5000, 0, 60000, 0, 0), "PATCH Visa's November");
-    assert_matches(&b.assign(&server, "2026-10", lp, -1000), &e(lp, -1000, 0, -1000, 1000, 0), "PATCH Credit Line's October");
-    assert_matches(&b.assign(&server, "2026-10", vp, 0), &e(vp, 0, 40000, 40000, 0, 0), "PATCH Visa's October back to 0");
-    assert_matches(&b.entry(&server, "2026-11", vp), &e(vp, -5000, 0, 35000, 0, 0), "GET Visa's November");
+    assert_matches(
+        &b.assign(&server, "2026-10", vp, 25000),
+        &e(vp, 25000, 40000, 65000, 0, 0),
+        "PATCH Visa's October",
+    );
+    assert_matches(
+        &b.assign(&server, "2026-11", vp, -5000),
+        &e(vp, -5000, 0, 60000, 0, 0),
+        "PATCH Visa's November",
+    );
+    assert_matches(
+        &b.assign(&server, "2026-10", lp, -1000),
+        &e(lp, -1000, 0, -1000, 1000, 0),
+        "PATCH Credit Line's October",
+    );
+    assert_matches(
+        &b.assign(&server, "2026-10", vp, 0),
+        &e(vp, 0, 40000, 40000, 0, 0),
+        "PATCH Visa's October back to 0",
+    );
+    assert_matches(
+        &b.entry(&server, "2026-11", vp),
+        &e(vp, -5000, 0, 35000, 0, 0),
+        "GET Visa's November",
+    );
 }
 
 #[test]
@@ -156,7 +239,11 @@ fn spec_11_2_payment_category_assigned_must_be_an_amount() {
     ] {
         assert_error(&server.patch(&path, &body), 400, &format!("PATCH {body}"));
     }
-    assert_matches(&b.entry(&server, "2026-10", &b.visa_payment), &zero(&b.visa_payment), "unchanged");
+    assert_matches(
+        &b.entry(&server, "2026-10", &b.visa_payment),
+        &zero(&b.visa_payment),
+        "unchanged",
+    );
     let res = server.patch(&path, &json!({"assigned": -1000000000000i64}));
     assert_status(&res, 200, "PATCH the smallest amount");
     assert_eq!(res.json()["assigned"], -1000000000000i64);
@@ -175,8 +262,16 @@ fn spec_11_3_activity_includes_lines_in_credit_accounts() {
     b.txn(&server, &b.visa, "2026-10-05", 10000, g);
     b.txn(&server, &b.wallet, "2026-10-06", -5000, g);
     b.txn(&server, &b.visa, "2026-11-01", -7000, g);
-    assert_matches(&b.entry(&server, "2026-10", g), &e(g, 500000, -145000, 355000, 0, 0), "October");
-    assert_matches(&b.entry(&server, "2026-11", g), &e(g, 0, -7000, 348000, 0, 0), "November");
+    assert_matches(
+        &b.entry(&server, "2026-10", g),
+        &e(g, 500000, -145000, 355000, 0, 0),
+        "October",
+    );
+    assert_matches(
+        &b.entry(&server, "2026-11", g),
+        &e(g, 0, -7000, 348000, 0, 0),
+        "November",
+    );
 }
 
 #[test]
@@ -194,10 +289,18 @@ fn spec_11_3_entries_are_the_same_as_in_the_month() {
     for month in ["2026-09", "2026-10", "2026-11", "2026-12"] {
         let listed = b.month(&server, month);
         let list = listed["categories"].as_array().unwrap();
-        assert_eq!(category_ids(&listed), vec![vp.clone(), lp.clone(), g.clone(), h.clone()], "{month}");
+        assert_eq!(
+            category_ids(&listed),
+            vec![vp.clone(), lp.clone(), g.clone(), h.clone()],
+            "{month}"
+        );
         for entry in list {
             let category = entry["category_id"].as_str().unwrap();
-            assert_eq!(&b.entry(&server, month, category), entry, "{month} {category}");
+            assert_eq!(
+                &b.entry(&server, month, category),
+                entry,
+                "{month} {category}"
+            );
         }
     }
 }
@@ -216,10 +319,25 @@ fn spec_11_5_credit_overspending_is_zero_without_credit_spending() {
     b.check(
         &server,
         "2026-10",
-        [e(vp, 0, -20000, -20000, 20000, 0), zero(lp), e(g, 0, -120000, -120000, 120000, 0), e(h, -50000, 20000, -30000, 30000, 0)],
+        [
+            e(vp, 0, -20000, -20000, 20000, 0),
+            zero(lp),
+            e(g, 0, -120000, -120000, 120000, 0),
+            e(h, -50000, 20000, -30000, 30000, 0),
+        ],
         "October",
     );
-    b.check(&server, "2026-11", [zero(vp), zero(lp), zero(g), e(h, 0, -30000, -30000, 0, 30000)], "November");
+    b.check(
+        &server,
+        "2026-11",
+        [
+            zero(vp),
+            zero(lp),
+            zero(g),
+            e(h, 0, -30000, -30000, 0, 30000),
+        ],
+        "November",
+    );
 }
 
 // ---- 11.6 ----
@@ -236,15 +354,47 @@ fn spec_11_6_payment_categories_come_first() {
     server.add_account(&plan, "Checking", "checking", 0);
     let line = Card::from(&server.add_account(&plan, "Credit Line", "lineOfCredit", 0));
     let ids = |month: &str| category_ids(&server.month(&plan, month));
-    assert_eq!(ids("2026-10"), vec![visa.payment.clone(), line.payment.clone(), groceries.clone(), rent.clone()]);
+    assert_eq!(
+        ids("2026-10"),
+        vec![
+            visa.payment.clone(),
+            line.payment.clone(),
+            groceries.clone(),
+            rent.clone()
+        ]
+    );
     let amex = Card::from(&server.add_account(&plan, "Amex", "creditCard", 0));
-    let all = vec![visa.payment.clone(), line.payment.clone(), amex.payment.clone(), groceries.clone(), rent.clone()];
+    let all = vec![
+        visa.payment.clone(),
+        line.payment.clone(),
+        amex.payment.clone(),
+        groceries.clone(),
+        rent.clone(),
+    ];
     assert_eq!(ids("2026-10"), all);
-    server.patch_ok(&format!("/plans/{plan}/accounts/{}", visa.id), &json!({"name": "Zeta"}));
-    server.patch_ok(&format!("/plans/{plan}/categories/{}", visa.payment), &json!({"hidden": true}));
+    server.patch_ok(
+        &format!("/plans/{plan}/accounts/{}", visa.id),
+        &json!({"name": "Zeta"}),
+    );
+    server.patch_ok(
+        &format!("/plans/{plan}/categories/{}", visa.payment),
+        &json!({"hidden": true}),
+    );
     assert_eq!(ids("2026-11"), all, "after renaming and hiding Visa's");
-    assert_status(&server.delete(&format!("/plans/{plan}/accounts/{}", line.id)), 204, "DELETE Credit Line");
-    assert_eq!(ids("2026-10"), vec![visa.payment.clone(), amex.payment.clone(), groceries.clone(), rent.clone()]);
+    assert_status(
+        &server.delete(&format!("/plans/{plan}/accounts/{}", line.id)),
+        204,
+        "DELETE Credit Line",
+    );
+    assert_eq!(
+        ids("2026-10"),
+        vec![
+            visa.payment.clone(),
+            amex.payment.clone(),
+            groceries.clone(),
+            rent.clone()
+        ]
+    );
     assert_matches(
         &server.month(&plan, "2026-10"),
         &json!({"categories": [zero(&visa.payment), zero(&amex.payment), zero(&groceries), zero(&rent)]}),
@@ -293,8 +443,12 @@ fn spec_11_6_activity_leaves_out_payment_categories() {
     let october = b.check(
         &server,
         "2026-10",
-        [e(vp, 0, 60000, 60000, 0, 0), e(lp, 0, -30000, -30000, 30000, 0), e(g, 100000, -60000, 40000, 0, 0),
-         e(h, 0, -10000, -10000, 10000, 0)],
+        [
+            e(vp, 0, 60000, 60000, 0, 0),
+            e(lp, 0, -30000, -30000, 30000, 0),
+            e(g, 100000, -60000, 40000, 0, 0),
+            e(h, 0, -10000, -10000, 10000, 0),
+        ],
         "activity",
     );
     assert_eq!(october["activity"], -70000, "{october}");
@@ -358,7 +512,13 @@ fn spec_11_7_cash_advances_count_toward_later_assignments() {
     b.txn(&server, &b.checking, "2026-10-01", 500000, RTA);
     b.assign(&server, "2026-11", &b.groceries, 300000);
     b.transfer(&server, &b.visa, &b.checking, "2026-11-10", -200000);
-    let month = |month: &str, income: i64, advances: i64, assigned: i64, left_over: i64, in_future: i64, ready: i64| {
+    let month = |month: &str,
+                 income: i64,
+                 advances: i64,
+                 assigned: i64,
+                 left_over: i64,
+                 in_future: i64,
+                 ready: i64| {
         json!({"month": month, "income": income, "cash_advances": advances, "assigned": assigned,
                "cash_overspending_last_month": 0, "left_over_from_last_month": left_over,
                "assigned_in_future": in_future, "ready_to_assign": ready})

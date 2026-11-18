@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 use mybudget_testsuite::{
-    START_DATE, Server, Value, assert_error, assert_fields, assert_matches, assert_status, id_of, ids_of, json,
-    names_of, spec_fields, str_field,
+    START_DATE, Server, Value, assert_error, assert_fields, assert_matches, assert_status, id_of,
+    ids_of, json, names_of, spec_fields, str_field,
 };
 
 const ACCOUNT_FIELDS: [&str; 11] = [
@@ -22,7 +22,14 @@ const ACCOUNT_FIELDS: [&str; 11] = [
 ];
 const PAYEE_FIELDS: [&str; 3] = ["id", "name", "transfer_account_id"];
 const GROUP_FIELDS: [&str; 5] = ["id", "name", "hidden", "internal", "categories"];
-const CATEGORY_FIELDS: [&str; 6] = ["id", "group_id", "name", "hidden", "note", "payment_account_id"];
+const CATEGORY_FIELDS: [&str; 6] = [
+    "id",
+    "group_id",
+    "name",
+    "hidden",
+    "note",
+    "payment_account_id",
+];
 
 /// One of everything in a plan, created through the API.
 struct Fixture {
@@ -44,7 +51,15 @@ impl Fixture {
         let group = server.create_group(&plan, "Bills");
         let category = server.create_category(&plan, &id_of(&group), "Rent");
         let internal = server.groups(&plan)[0].clone();
-        Fixture { plan, checking, visa, payee, group, category, internal }
+        Fixture {
+            plan,
+            checking,
+            visa,
+            payee,
+            group,
+            category,
+            internal,
+        }
     }
 
     fn path(&self, rest: &str) -> String {
@@ -64,7 +79,10 @@ impl Fixture {
     }
 
     fn transfer_payee(&self) -> String {
-        self.path(&format!("/payees/{}", str_field(&self.checking, "transfer_payee_id")))
+        self.path(&format!(
+            "/payees/{}",
+            str_field(&self.checking, "transfer_payee_id")
+        ))
     }
 
     fn group(&self) -> String {
@@ -80,7 +98,10 @@ impl Fixture {
     }
 
     fn payment_category(&self) -> String {
-        self.path(&format!("/categories/{}", str_field(&self.visa, "payment_category_id")))
+        self.path(&format!(
+            "/categories/{}",
+            str_field(&self.visa, "payment_category_id")
+        ))
     }
 
     /// Everything the plan's list endpoints return, to compare before and after.
@@ -94,7 +115,10 @@ impl Fixture {
 }
 
 fn is_path_safe(id: &str) -> bool {
-    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 // ---- 2.2 ----
@@ -138,29 +162,95 @@ fn spec_3_1_plan_content_responses_have_json_content_type() {
     let f = Fixture::new(&server, "Household");
     let p = &f.plan;
     let responses = [
-        ("POST account", 201, server.post(&f.path("/accounts"), &json!({"name": "Cash", "type": "cash"}))),
-        ("POST payee", 201, server.post(&f.path("/payees"), &json!({"name": "Bakery"}))),
-        ("POST group", 201, server.post(&f.path("/category_groups"), &json!({"name": "Fun"}))),
-        ("POST category", 201, server.post(&f.path("/categories"), &json!({"group_id": id_of(&f.group), "name": "Water"}))),
-        ("GET accounts", 200, server.get(&format!("/plans/{p}/accounts"))),
+        (
+            "POST account",
+            201,
+            server.post(
+                &f.path("/accounts"),
+                &json!({"name": "Cash", "type": "cash"}),
+            ),
+        ),
+        (
+            "POST payee",
+            201,
+            server.post(&f.path("/payees"), &json!({"name": "Bakery"})),
+        ),
+        (
+            "POST group",
+            201,
+            server.post(&f.path("/category_groups"), &json!({"name": "Fun"})),
+        ),
+        (
+            "POST category",
+            201,
+            server.post(
+                &f.path("/categories"),
+                &json!({"group_id": id_of(&f.group), "name": "Water"}),
+            ),
+        ),
+        (
+            "GET accounts",
+            200,
+            server.get(&format!("/plans/{p}/accounts")),
+        ),
         ("GET account", 200, server.get(&f.account())),
         ("GET payees", 200, server.get(&format!("/plans/{p}/payees"))),
         ("GET payee", 200, server.get(&f.payee())),
-        ("GET categories", 200, server.get(&format!("/plans/{p}/categories"))),
+        (
+            "GET categories",
+            200,
+            server.get(&format!("/plans/{p}/categories")),
+        ),
         ("GET category", 200, server.get(&f.category())),
         ("GET group", 200, server.get(&f.group())),
-        ("PATCH account", 200, server.patch(&f.account(), &json!({"note": "x"}))),
-        ("PATCH payee", 200, server.patch(&f.payee(), &json!({"name": "Shop"}))),
-        ("PATCH group", 200, server.patch(&f.group(), &json!({"hidden": true}))),
-        ("PATCH category", 200, server.patch(&f.category(), &json!({"hidden": true}))),
-        ("DELETE account with a transaction", 409, server.delete(&f.account())),
-        ("DELETE transfer payee", 400, server.delete(&f.transfer_payee())),
-        ("GET missing account", 404, server.get(&f.path("/accounts/no-such-account"))),
-        ("PUT accounts", 405, server.request_raw("PUT", &f.path("/accounts"), "{}")),
+        (
+            "PATCH account",
+            200,
+            server.patch(&f.account(), &json!({"note": "x"})),
+        ),
+        (
+            "PATCH payee",
+            200,
+            server.patch(&f.payee(), &json!({"name": "Shop"})),
+        ),
+        (
+            "PATCH group",
+            200,
+            server.patch(&f.group(), &json!({"hidden": true})),
+        ),
+        (
+            "PATCH category",
+            200,
+            server.patch(&f.category(), &json!({"hidden": true})),
+        ),
+        (
+            "DELETE account with a transaction",
+            409,
+            server.delete(&f.account()),
+        ),
+        (
+            "DELETE transfer payee",
+            400,
+            server.delete(&f.transfer_payee()),
+        ),
+        (
+            "GET missing account",
+            404,
+            server.get(&f.path("/accounts/no-such-account")),
+        ),
+        (
+            "PUT accounts",
+            405,
+            server.request_raw("PUT", &f.path("/accounts"), "{}"),
+        ),
     ];
     for (what, status, res) in responses {
         assert_status(&res, status, what);
-        assert!(res.is_json_content_type(), "{what}: Content-Type {:?}", res.content_type);
+        assert!(
+            res.is_json_content_type(),
+            "{what}: Content-Type {:?}",
+            res.content_type
+        );
         res.json();
     }
 }
@@ -183,12 +273,25 @@ fn spec_3_1_plan_content_bodies_must_be_json_objects() {
     for (method, path) in &targets {
         let res = server.request_bytes(method, path, None);
         assert_error(&res, 400, &format!("{method} {path} with no body"));
-        for body in ["", "{", "[]", "null", "\"Checking\"", "1", r#"{"name": "a\ud800"}"#, r#"{"name": "x",}"#] {
+        for body in [
+            "",
+            "{",
+            "[]",
+            "null",
+            "\"Checking\"",
+            "1",
+            r#"{"name": "a\ud800"}"#,
+            r#"{"name": "x",}"#,
+        ] {
             let res = server.request_raw(method, path, body);
             assert_error(&res, 400, &format!("{method} {path} {body:?}"));
         }
     }
-    assert_eq!(f.snapshot(&server), before, "rejected bodies changed the plan");
+    assert_eq!(
+        f.snapshot(&server),
+        before,
+        "rejected bodies changed the plan"
+    );
 }
 
 // ---- 3.2 ----
@@ -198,18 +301,62 @@ fn spec_3_2_plan_content_errors_have_error_body() {
     let server = Server::start();
     let f = Fixture::new(&server, "Household");
     assert_error(&server.get(&f.path("/payees/nope")), 404, "missing payee");
-    assert_error(&server.get(&f.path("/category_groups/nope")), 404, "missing group");
-    assert_error(&server.get(&f.path("/categories/nope")), 404, "missing category");
-    assert_error(&server.request_raw("PUT", &f.path("/accounts"), "{}"), 405, "PUT accounts");
+    assert_error(
+        &server.get(&f.path("/category_groups/nope")),
+        404,
+        "missing group",
+    );
+    assert_error(
+        &server.get(&f.path("/categories/nope")),
+        404,
+        "missing category",
+    );
+    assert_error(
+        &server.request_raw("PUT", &f.path("/accounts"), "{}"),
+        405,
+        "PUT accounts",
+    );
     assert_error(&server.post(&f.account(), &json!({})), 405, "POST account");
-    assert_error(&server.post(&f.path("/accounts"), &json!({"name": "x", "type": "nope"})), 400, "bad type");
-    assert_error(&server.patch(&f.group(), &json!({"hidden": "yes"})), 400, "bad hidden");
-    assert_error(&server.patch(&f.payment_category(), &json!({"name": "x"})), 400, "rename payment category");
-    assert_error(&server.patch(&f.internal_group(), &json!({"hidden": true})), 400, "hide internal group");
-    assert_error(&server.delete(&f.internal_group()), 400, "delete internal group");
-    assert_error(&server.post(&f.path("/payees"), &json!({"name": "Corner Shop"})), 409, "duplicate payee");
-    assert_error(&server.patch(&f.visa_account(), &json!({"closed": true})), 409, "close with balance");
-    assert_error(&server.delete(&f.group()), 409, "delete group with categories");
+    assert_error(
+        &server.post(&f.path("/accounts"), &json!({"name": "x", "type": "nope"})),
+        400,
+        "bad type",
+    );
+    assert_error(
+        &server.patch(&f.group(), &json!({"hidden": "yes"})),
+        400,
+        "bad hidden",
+    );
+    assert_error(
+        &server.patch(&f.payment_category(), &json!({"name": "x"})),
+        400,
+        "rename payment category",
+    );
+    assert_error(
+        &server.patch(&f.internal_group(), &json!({"hidden": true})),
+        400,
+        "hide internal group",
+    );
+    assert_error(
+        &server.delete(&f.internal_group()),
+        400,
+        "delete internal group",
+    );
+    assert_error(
+        &server.post(&f.path("/payees"), &json!({"name": "Corner Shop"})),
+        409,
+        "duplicate payee",
+    );
+    assert_error(
+        &server.patch(&f.visa_account(), &json!({"closed": true})),
+        409,
+        "close with balance",
+    );
+    assert_error(
+        &server.delete(&f.group()),
+        409,
+        "delete group with categories",
+    );
 }
 
 // ---- 3.3 ----
@@ -218,13 +365,22 @@ fn spec_3_2_plan_content_errors_have_error_body() {
 fn spec_3_3_plan_content_creates_return_201_with_the_object() {
     let server = Server::start();
     let plan = server.plan_id("Household");
-    let account = server.post(&format!("/plans/{plan}/accounts"), &json!({"name": "Checking", "type": "checking"}));
+    let account = server.post(
+        &format!("/plans/{plan}/accounts"),
+        &json!({"name": "Checking", "type": "checking"}),
+    );
     assert_status(&account, 201, "POST account");
     assert_eq!(account.json()["name"], "Checking");
-    let payee = server.post(&format!("/plans/{plan}/payees"), &json!({"name": "Corner Shop"}));
+    let payee = server.post(
+        &format!("/plans/{plan}/payees"),
+        &json!({"name": "Corner Shop"}),
+    );
     assert_status(&payee, 201, "POST payee");
     assert_eq!(payee.json()["name"], "Corner Shop");
-    let group = server.post(&format!("/plans/{plan}/category_groups"), &json!({"name": "Bills"}));
+    let group = server.post(
+        &format!("/plans/{plan}/category_groups"),
+        &json!({"name": "Bills"}),
+    );
     assert_status(&group, 201, "POST group");
     assert_eq!(group.json()["name"], "Bills");
     let body = json!({"group_id": id_of(&group.json()), "name": "Rent"});
@@ -247,7 +403,11 @@ fn spec_3_3_plan_content_deletes_return_204_without_body() {
     ] {
         let res = server.delete(&path);
         assert_status(&res, 204, &format!("DELETE {path}"));
-        assert!(res.body.is_empty(), "DELETE {path} returned a body: {:?}", res.text());
+        assert!(
+            res.body.is_empty(),
+            "DELETE {path} returned a body: {:?}",
+            res.text()
+        );
     }
 }
 
@@ -255,7 +415,15 @@ fn spec_3_3_plan_content_deletes_return_204_without_body() {
 fn spec_3_3_plan_content_gets_and_patches_return_200() {
     let server = Server::start();
     let f = Fixture::new(&server, "Household");
-    for path in [f.path("/accounts"), f.account(), f.path("/payees"), f.payee(), f.path("/categories"), f.category(), f.group()] {
+    for path in [
+        f.path("/accounts"),
+        f.account(),
+        f.path("/payees"),
+        f.payee(),
+        f.path("/categories"),
+        f.category(),
+        f.group(),
+    ] {
         assert_status(&server.get(&path), 200, &format!("GET {path}"));
     }
     for (path, body) in [
@@ -302,7 +470,11 @@ fn spec_3_4_undefined_methods_on_plan_contents_return_405() {
         ("OPTIONS", f.group()),
     ];
     for (method, path) in &cases {
-        let res = server.request_raw(method, path, r#"{"name": "Other", "type": "cash", "group_id": "x"}"#);
+        let res = server.request_raw(
+            method,
+            path,
+            r#"{"name": "Other", "type": "cash", "group_id": "x"}"#,
+        );
         assert_error(&res, 405, &format!("{method} {path}"));
     }
     assert_eq!(f.snapshot(&server), before, "405 requests changed the plan");
@@ -333,7 +505,11 @@ fn spec_3_4_method_not_allowed_wins_over_not_found_inside_plans() {
         ("POST", f.path("/categories/no-such-category")),
         ("POST", f.path("/category_groups/no-such-group")),
     ] {
-        assert_error(&server.request_raw(method, &path, "not json"), 405, &format!("{method} {path}"));
+        assert_error(
+            &server.request_raw(method, &path, "not json"),
+            405,
+            &format!("{method} {path}"),
+        );
     }
 }
 
@@ -342,19 +518,59 @@ fn spec_3_4_not_found_wins_over_bad_request_inside_plans() {
     let server = Server::start();
     let f = Fixture::new(&server, "Household");
     for (method, path, body) in [
-        ("POST", "/plans/no-such-plan/accounts".to_owned(), "not json"),
-        ("POST", "/plans/no-such-plan/accounts".to_owned(), r#"{"name": "", "type": "nope"}"#),
+        (
+            "POST",
+            "/plans/no-such-plan/accounts".to_owned(),
+            "not json",
+        ),
+        (
+            "POST",
+            "/plans/no-such-plan/accounts".to_owned(),
+            r#"{"name": "", "type": "nope"}"#,
+        ),
         ("POST", "/plans/no-such-plan/payees".to_owned(), "{}"),
-        ("POST", "/plans/no-such-plan/category_groups".to_owned(), "[]"),
-        ("POST", "/plans/no-such-plan/categories".to_owned(), r#"{"group_id": "nope", "name": "x"}"#),
-        ("PATCH", f.path("/accounts/no-such-account"), r#"{"name": ""}"#),
-        ("PATCH", f.path("/accounts/no-such-account"), r#"{"type": "nope"}"#),
+        (
+            "POST",
+            "/plans/no-such-plan/category_groups".to_owned(),
+            "[]",
+        ),
+        (
+            "POST",
+            "/plans/no-such-plan/categories".to_owned(),
+            r#"{"group_id": "nope", "name": "x"}"#,
+        ),
+        (
+            "PATCH",
+            f.path("/accounts/no-such-account"),
+            r#"{"name": ""}"#,
+        ),
+        (
+            "PATCH",
+            f.path("/accounts/no-such-account"),
+            r#"{"type": "nope"}"#,
+        ),
         ("PATCH", f.path("/payees/no-such-payee"), "not json"),
-        ("PATCH", f.path("/category_groups/no-such-group"), r#"{"hidden": "yes"}"#),
-        ("PATCH", f.path("/categories/no-such-category"), r#"{"group_id": "nope"}"#),
-        ("PATCH", f.path("/categories/ready_to_assign"), r#"{"name": 5}"#),
+        (
+            "PATCH",
+            f.path("/category_groups/no-such-group"),
+            r#"{"hidden": "yes"}"#,
+        ),
+        (
+            "PATCH",
+            f.path("/categories/no-such-category"),
+            r#"{"group_id": "nope"}"#,
+        ),
+        (
+            "PATCH",
+            f.path("/categories/ready_to_assign"),
+            r#"{"name": 5}"#,
+        ),
     ] {
-        assert_error(&server.request_raw(method, &path, body), 404, &format!("{method} {path} {body}"));
+        assert_error(
+            &server.request_raw(method, &path, body),
+            404,
+            &format!("{method} {path} {body}"),
+        );
     }
 }
 
@@ -362,9 +578,15 @@ fn spec_3_4_not_found_wins_over_bad_request_inside_plans() {
 fn spec_3_4_not_found_wins_over_conflict_inside_plans() {
     let server = Server::start();
     let f = Fixture::new(&server, "Household");
-    let res = server.post("/plans/no-such-plan/payees", &json!({"name": "Corner Shop"}));
+    let res = server.post(
+        "/plans/no-such-plan/payees",
+        &json!({"name": "Corner Shop"}),
+    );
     assert_error(&res, 404, "POST taken payee name to a missing plan");
-    let res = server.patch(&f.path("/payees/no-such-payee"), &json!({"name": "Corner Shop"}));
+    let res = server.patch(
+        &f.path("/payees/no-such-payee"),
+        &json!({"name": "Corner Shop"}),
+    );
     assert_error(&res, 404, "PATCH missing payee to a taken name");
 }
 
@@ -379,11 +601,19 @@ fn spec_3_4_bad_request_wins_over_conflict_inside_plans() {
         json!({"closed": true, "note": 5}),
         json!({"closed": true, "name": null}),
     ] {
-        assert_error(&server.patch(&f.visa_account(), &body), 400, &format!("PATCH Visa {body}"));
+        assert_error(
+            &server.patch(&f.visa_account(), &body),
+            400,
+            &format!("PATCH Visa {body}"),
+        );
     }
     let res = server.patch(&f.transfer_payee(), &json!({"name": "Corner Shop"}));
     assert_error(&res, 400, "rename transfer payee to a taken name");
-    assert_error(&server.delete(&f.internal_group()), 400, "DELETE internal group holding a category");
+    assert_error(
+        &server.delete(&f.internal_group()),
+        400,
+        "DELETE internal group holding a category",
+    );
     assert_eq!(f.snapshot(&server), before);
 }
 
@@ -405,12 +635,24 @@ fn spec_3_4_head_works_wherever_get_does_inside_plans() {
     ] {
         let res = server.head(&path);
         assert_status(&res, 200, &format!("HEAD {path}"));
-        assert!(res.body.is_empty(), "HEAD {path} returned a body: {:?}", res.text());
+        assert!(
+            res.body.is_empty(),
+            "HEAD {path} returned a body: {:?}",
+            res.text()
+        );
     }
-    for path in [f.path("/accounts/nope"), f.path("/categories/ready_to_assign"), "/plans/nope/payees".to_owned()] {
+    for path in [
+        f.path("/accounts/nope"),
+        f.path("/categories/ready_to_assign"),
+        "/plans/nope/payees".to_owned(),
+    ] {
         let res = server.head(&path);
         assert_status(&res, 404, &format!("HEAD {path}"));
-        assert!(res.body.is_empty(), "HEAD {path} returned a body: {:?}", res.text());
+        assert!(
+            res.body.is_empty(),
+            "HEAD {path} returned a body: {:?}",
+            res.text()
+        );
     }
 }
 
@@ -422,7 +664,10 @@ fn spec_3_5_ids_are_unique_across_plans_and_kinds() {
     let mut all = Vec::new();
     for name in ["One", "Two"] {
         let f = Fixture::new(&server, name);
-        let starting_balance = server.payees(&f.plan).into_iter().find(|p| p["name"] == "Starting Balance");
+        let starting_balance = server
+            .payees(&f.plan)
+            .into_iter()
+            .find(|p| p["name"] == "Starting Balance");
         all.push(f.plan.clone());
         all.extend([
             id_of(&f.checking),
@@ -440,7 +685,10 @@ fn spec_3_5_ids_are_unique_across_plans_and_kinds() {
     let unique: HashSet<&String> = all.iter().collect();
     assert_eq!(unique.len(), all.len(), "ids repeat: {all:?}");
     for id in &all {
-        assert!(is_path_safe(id), "id {id:?} has characters other than ASCII letters, digits, - and _");
+        assert!(
+            is_path_safe(id),
+            "id {id:?} has characters other than ASCII letters, digits, - and _"
+        );
         assert_ne!(id, "ready_to_assign");
     }
 }
@@ -473,9 +721,21 @@ fn spec_3_5_ids_of_deleted_plan_contents_are_not_reused() {
             id_of(&payee),
             id_of(&group),
         ]);
-        assert_status(&server.delete(&format!("/plans/{plan}/accounts/{}", id_of(&visa))), 204, "DELETE account");
-        assert_status(&server.delete(&format!("/plans/{plan}/payees/{}", id_of(&payee))), 204, "DELETE payee");
-        assert_status(&server.delete(&format!("/plans/{plan}/category_groups/{}", id_of(&group))), 204, "DELETE group");
+        assert_status(
+            &server.delete(&format!("/plans/{plan}/accounts/{}", id_of(&visa))),
+            204,
+            "DELETE account",
+        );
+        assert_status(
+            &server.delete(&format!("/plans/{plan}/payees/{}", id_of(&payee))),
+            204,
+            "DELETE payee",
+        );
+        assert_status(
+            &server.delete(&format!("/plans/{plan}/category_groups/{}", id_of(&group))),
+            204,
+            "DELETE group",
+        );
     }
     for i in 0..5 {
         let visa = server.add_account(&plan, &format!("New {i}"), "creditCard", 0);
@@ -497,9 +757,18 @@ fn spec_3_5_ids_of_deleted_plan_contents_are_not_reused() {
 fn spec_3_5_ignores_client_supplied_ids() {
     let server = Server::start();
     let plan = server.plan_id("Household");
-    let account = server.create_account(&plan, &json!({"id": "my-account", "name": "Checking", "type": "checking"}));
-    let payee = server.create(&format!("/plans/{plan}/payees"), &json!({"id": "my-payee", "name": "Shop"}));
-    let group = server.create(&format!("/plans/{plan}/category_groups"), &json!({"id": "my-group", "name": "Bills"}));
+    let account = server.create_account(
+        &plan,
+        &json!({"id": "my-account", "name": "Checking", "type": "checking"}),
+    );
+    let payee = server.create(
+        &format!("/plans/{plan}/payees"),
+        &json!({"id": "my-payee", "name": "Shop"}),
+    );
+    let group = server.create(
+        &format!("/plans/{plan}/category_groups"),
+        &json!({"id": "my-group", "name": "Bills"}),
+    );
     let body = json!({"id": "my-category", "group_id": id_of(&group), "name": "Rent"});
     let category = server.create(&format!("/plans/{plan}/categories"), &body);
     for (obj, chosen, kind) in [
@@ -509,7 +778,11 @@ fn spec_3_5_ignores_client_supplied_ids() {
         (&category, "my-category", "categories"),
     ] {
         assert_ne!(obj["id"], chosen, "server used the client's id");
-        assert_error(&server.get(&format!("/plans/{plan}/{kind}/{chosen}")), 404, &format!("GET {kind}/{chosen}"));
+        assert_error(
+            &server.get(&format!("/plans/{plan}/{kind}/{chosen}")),
+            404,
+            &format!("GET {kind}/{chosen}"),
+        );
     }
 }
 
@@ -525,7 +798,10 @@ fn spec_3_6_plan_content_responses_have_every_example_field() {
         ("POST visa", f.visa.clone()),
         ("POST cash", cash.clone()),
         ("GET account", server.get_json(&f.account())),
-        ("PATCH account", server.patch_ok(&f.account(), &json!({"note": null}))),
+        (
+            "PATCH account",
+            server.patch_ok(&f.account(), &json!({"note": null})),
+        ),
     ] {
         assert_fields(&obj, &ACCOUNT_FIELDS, what);
     }
@@ -536,7 +812,10 @@ fn spec_3_6_plan_content_responses_have_every_example_field() {
         ("POST payee", f.payee.clone()),
         ("GET payee", server.get_json(&f.payee())),
         ("GET transfer payee", server.get_json(&f.transfer_payee())),
-        ("PATCH payee", server.patch_ok(&f.payee(), &json!({"name": "Shop"}))),
+        (
+            "PATCH payee",
+            server.patch_ok(&f.payee(), &json!({"name": "Shop"})),
+        ),
     ] {
         assert_fields(&obj, &PAYEE_FIELDS, what);
     }
@@ -547,9 +826,17 @@ fn spec_3_6_plan_content_responses_have_every_example_field() {
         ("POST group", f.group.clone()),
         ("GET group", server.get_json(&f.group())),
         ("GET internal group", server.get_json(&f.internal_group())),
-        ("PATCH group", server.patch_ok(&f.group(), &json!({"hidden": true}))),
+        (
+            "PATCH group",
+            server.patch_ok(&f.group(), &json!({"hidden": true})),
+        ),
     ];
-    groups.extend(server.groups(&f.plan).into_iter().map(|g| ("listed group", g)));
+    groups.extend(
+        server
+            .groups(&f.plan)
+            .into_iter()
+            .map(|g| ("listed group", g)),
+    );
     for (what, group) in &groups {
         assert_fields(group, &GROUP_FIELDS, what);
         for category in group["categories"].as_array().unwrap() {
@@ -559,9 +846,18 @@ fn spec_3_6_plan_content_responses_have_every_example_field() {
     for (what, obj) in [
         ("POST category", f.category.clone()),
         ("GET category", server.get_json(&f.category())),
-        ("GET payment category", server.get_json(&f.payment_category())),
-        ("PATCH category", server.patch_ok(&f.category(), &json!({"note": null}))),
-        ("PATCH payment category", server.patch_ok(&f.payment_category(), &json!({"hidden": true}))),
+        (
+            "GET payment category",
+            server.get_json(&f.payment_category()),
+        ),
+        (
+            "PATCH category",
+            server.patch_ok(&f.category(), &json!({"note": null})),
+        ),
+        (
+            "PATCH payment category",
+            server.patch_ok(&f.payment_category(), &json!({"hidden": true})),
+        ),
     ] {
         assert_fields(&obj, &CATEGORY_FIELDS, what);
     }
@@ -598,9 +894,16 @@ fn spec_3_6_payee_post_ignores_transfer_account_id() {
         &format!("/plans/{plan}/payees"),
         &json!({"name": "Corner Shop", "transfer_account_id": id_of(&checking)}),
     );
-    assert_matches(&payee, &json!({"name": "Corner Shop", "transfer_account_id": null}), "POST payee");
+    assert_matches(
+        &payee,
+        &json!({"name": "Corner Shop", "transfer_account_id": null}),
+        "POST payee",
+    );
     let url = format!("/plans/{plan}/payees/{}", id_of(&payee));
-    assert_eq!(server.patch_ok(&url, &json!({"name": "Shop"}))["name"], "Shop");
+    assert_eq!(
+        server.patch_ok(&url, &json!({"name": "Shop"}))["name"],
+        "Shop"
+    );
     assert_status(&server.delete(&url), 204, "DELETE the payee");
 }
 
@@ -612,8 +915,15 @@ fn spec_3_6_group_post_ignores_hidden_internal_and_categories() {
         &format!("/plans/{plan}/category_groups"),
         &json!({"name": "Bills", "hidden": true, "internal": true, "categories": [{"name": "Rent"}]}),
     );
-    assert_matches(&group, &json!({"name": "Bills", "hidden": false, "internal": false, "categories": []}), "POST");
-    let res = server.post(&format!("/plans/{plan}/categories"), &json!({"group_id": id_of(&group), "name": "Rent"}));
+    assert_matches(
+        &group,
+        &json!({"name": "Bills", "hidden": false, "internal": false, "categories": []}),
+        "POST",
+    );
+    let res = server.post(
+        &format!("/plans/{plan}/categories"),
+        &json!({"group_id": id_of(&group), "name": "Rent"}),
+    );
     assert_status(&res, 201, "POST category into the new group");
 }
 
@@ -627,9 +937,16 @@ fn spec_3_6_category_post_ignores_hidden_and_payment_account_id() {
         &format!("/plans/{plan}/categories"),
         &json!({"group_id": bills, "name": "Rent", "hidden": true, "payment_account_id": id_of(&visa)}),
     );
-    assert_matches(&category, &json!({"group_id": bills, "hidden": false, "payment_account_id": null}), "POST");
+    assert_matches(
+        &category,
+        &json!({"group_id": bills, "hidden": false, "payment_account_id": null}),
+        "POST",
+    );
     let url = format!("/plans/{plan}/categories/{}", id_of(&category));
-    assert_eq!(server.patch_ok(&url, &json!({"name": "Rent 2"}))["name"], "Rent 2");
+    assert_eq!(
+        server.patch_ok(&url, &json!({"name": "Rent 2"}))["name"],
+        "Rent 2"
+    );
 }
 
 #[test]
@@ -644,16 +961,33 @@ fn spec_3_6_patches_ignore_undefined_fields() {
             json!({"balance": 0, "cleared_balance": 0, "on_budget": false, "transfer_payee_id": "x",
                    "payment_category_id": null, "id": "y"}),
         ),
-        (f.payee(), json!({"transfer_account_id": other_account, "id": "y"})),
+        (
+            f.payee(),
+            json!({"transfer_account_id": other_account, "id": "y"}),
+        ),
         (f.transfer_payee(), json!({"transfer_account_id": null})),
         (f.group(), json!({"internal": true, "categories": []})),
-        (f.internal_group(), json!({"internal": false, "categories": []})),
-        (f.category(), json!({"payment_account_id": other_account, "id": "y"})),
+        (
+            f.internal_group(),
+            json!({"internal": false, "categories": []}),
+        ),
+        (
+            f.category(),
+            json!({"payment_account_id": other_account, "id": "y"}),
+        ),
         (f.payment_category(), json!({"payment_account_id": null})),
     ] {
-        assert_status(&server.patch(&path, &body), 200, &format!("PATCH {path} {body}"));
+        assert_status(
+            &server.patch(&path, &body),
+            200,
+            &format!("PATCH {path} {body}"),
+        );
     }
-    assert_eq!(f.snapshot(&server), before, "undefined PATCH fields changed something");
+    assert_eq!(
+        f.snapshot(&server),
+        before,
+        "undefined PATCH fields changed something"
+    );
 }
 
 #[test]
@@ -677,7 +1011,11 @@ fn spec_3_6_defined_field_is_checked_even_when_unused() {
             json!({"name": "Mastercard", "type": "lineOfCredit", "starting_date": date}),
             json!({"name": "House", "type": "otherAsset", "starting_balance": 0, "starting_date": date, "note": "n"}),
         ] {
-            assert_status(&server.post(&f.path("/accounts"), &body), 400, &format!("POST {body}"));
+            assert_status(
+                &server.post(&f.path("/accounts"), &body),
+                400,
+                &format!("POST {body}"),
+            );
         }
     }
 }
@@ -691,24 +1029,66 @@ fn spec_3_6_fields_defined_only_by_other_endpoints_are_ignored() {
     let f = Fixture::new(&server, "Household");
     let before = f.snapshot(&server);
     for (path, body) in [
-        (f.account(), json!({"starting_balance": 5, "starting_date": "2026-02-30"})),
-        (f.visa_account(), json!({"starting_balance": "x", "starting_date": null})),
+        (
+            f.account(),
+            json!({"starting_balance": 5, "starting_date": "2026-02-30"}),
+        ),
+        (
+            f.visa_account(),
+            json!({"starting_balance": "x", "starting_date": null}),
+        ),
         (f.payee(), json!({"payee_name": 5, "payee_id": null})),
-        (f.transfer_payee(), json!({"payee_name": "", "payee_id": "nope"})),
+        (
+            f.transfer_payee(),
+            json!({"payee_name": "", "payee_id": "nope"}),
+        ),
         (f.group(), json!({"starting_date": null})),
-        (f.category(), json!({"starting_date": 7, "payee_name": null})),
+        (
+            f.category(),
+            json!({"starting_date": 7, "payee_name": null}),
+        ),
     ] {
-        assert_status(&server.patch(&path, &body), 200, &format!("PATCH {path} {body}"));
+        assert_status(
+            &server.patch(&path, &body),
+            200,
+            &format!("PATCH {path} {body}"),
+        );
     }
-    assert_eq!(f.snapshot(&server), before, "undefined PATCH fields changed something");
-    let payee = server.create(&f.path("/payees"), &json!({"name": "Bakery", "payee_name": 5, "payee_id": "nope"}));
-    assert_matches(&payee, &json!({"name": "Bakery", "transfer_account_id": null}), "POST payee");
-    let group = server.create(&f.path("/category_groups"), &json!({"name": "Fun", "starting_date": null}));
-    assert_matches(&group, &json!({"name": "Fun", "categories": []}), "POST group");
+    assert_eq!(
+        f.snapshot(&server),
+        before,
+        "undefined PATCH fields changed something"
+    );
+    let payee = server.create(
+        &f.path("/payees"),
+        &json!({"name": "Bakery", "payee_name": 5, "payee_id": "nope"}),
+    );
+    assert_matches(
+        &payee,
+        &json!({"name": "Bakery", "transfer_account_id": null}),
+        "POST payee",
+    );
+    let group = server.create(
+        &f.path("/category_groups"),
+        &json!({"name": "Fun", "starting_date": null}),
+    );
+    assert_matches(
+        &group,
+        &json!({"name": "Fun", "categories": []}),
+        "POST group",
+    );
     let body = json!({"group_id": id_of(&group), "name": "Games", "starting_balance": 1.5, "payee_name": ""});
-    assert_matches(&server.create(&f.path("/categories"), &body), &json!({"name": "Games"}), "POST category");
+    assert_matches(
+        &server.create(&f.path("/categories"), &body),
+        &json!({"name": "Games"}),
+        "POST category",
+    );
     let body = json!({"name": "Cash", "type": "cash", "payee_name": 5, "payee_id": []});
-    assert_matches(&server.create(&f.path("/accounts"), &body), &json!({"name": "Cash", "balance": 0}), "POST account");
+    assert_matches(
+        &server.create(&f.path("/accounts"), &body),
+        &json!({"name": "Cash", "balance": 0}),
+        "POST account",
+    );
 }
 
 #[test]
@@ -718,9 +1098,20 @@ fn spec_3_6_plan_content_lists_ignore_query_parameters() {
     server.patch_ok(&f.group(), &json!({"hidden": true}));
     let before = f.snapshot(&server);
     let p = &f.plan;
-    assert_eq!(server.list(&format!("/plans/{p}/accounts?type=savings&closed=true&limit=0")), before["accounts"].as_array().unwrap().clone());
-    assert_eq!(server.list(&format!("/plans/{p}/payees?name=Shop&transfer=true")), before["payees"].as_array().unwrap().clone());
-    assert_eq!(server.list(&format!("/plans/{p}/categories?hidden=false&group_id=x")), before["categories"].as_array().unwrap().clone());
+    assert_eq!(
+        server.list(&format!(
+            "/plans/{p}/accounts?type=savings&closed=true&limit=0"
+        )),
+        before["accounts"].as_array().unwrap().clone()
+    );
+    assert_eq!(
+        server.list(&format!("/plans/{p}/payees?name=Shop&transfer=true")),
+        before["payees"].as_array().unwrap().clone()
+    );
+    assert_eq!(
+        server.list(&format!("/plans/{p}/categories?hidden=false&group_id=x")),
+        before["categories"].as_array().unwrap().clone()
+    );
     let got = server.get_json(&format!("{}?verbose=1", f.category()));
     assert_eq!(got["id"], f.category["id"]);
 }
@@ -736,25 +1127,51 @@ fn spec_3_9_account_group_and_category_names_are_up_to_100_characters() {
     for name in ["a".repeat(100), "😀".repeat(100), "é".repeat(100)] {
         let account = server.create_account(p, &json!({"name": name, "type": "creditCard"}));
         assert_eq!(account["name"], name.as_str());
-        let payee = server.get_json(&format!("/plans/{p}/payees/{}", str_field(&account, "transfer_payee_id")));
+        let payee = server.get_json(&format!(
+            "/plans/{p}/payees/{}",
+            str_field(&account, "transfer_payee_id")
+        ));
         assert_eq!(payee["name"], format!("Transfer : {name}"));
-        let category = server.get_json(&format!("/plans/{p}/categories/{}", str_field(&account, "payment_category_id")));
+        let category = server.get_json(&format!(
+            "/plans/{p}/categories/{}",
+            str_field(&account, "payment_category_id")
+        ));
         assert_eq!(category["name"], name.as_str());
         assert_eq!(server.create_group(p, &name)["name"], name.as_str());
-        assert_eq!(server.create_category(p, &bills, &name)["name"], name.as_str());
+        assert_eq!(
+            server.create_category(p, &bills, &name)["name"],
+            name.as_str()
+        );
         for path in [f.account(), f.group(), f.category()] {
-            assert_eq!(server.patch_ok(&path, &json!({"name": name}))["name"], name.as_str());
+            assert_eq!(
+                server.patch_ok(&path, &json!({"name": name}))["name"],
+                name.as_str()
+            );
         }
     }
     let before = f.snapshot(&server);
     for name in ["a".repeat(101), "😀".repeat(101), "e\u{301}".repeat(51)] {
-        let res = server.post(&f.path("/accounts"), &json!({"name": name, "type": "checking"}));
+        let res = server.post(
+            &f.path("/accounts"),
+            &json!({"name": name, "type": "checking"}),
+        );
         assert_status(&res, 400, "POST account with a long name");
-        assert_status(&server.post(&f.path("/category_groups"), &json!({"name": name})), 400, "POST group");
-        let res = server.post(&f.path("/categories"), &json!({"group_id": bills, "name": name}));
+        assert_status(
+            &server.post(&f.path("/category_groups"), &json!({"name": name})),
+            400,
+            "POST group",
+        );
+        let res = server.post(
+            &f.path("/categories"),
+            &json!({"group_id": bills, "name": name}),
+        );
         assert_status(&res, 400, "POST category with a long name");
         for path in [f.account(), f.group(), f.category()] {
-            assert_status(&server.patch(&path, &json!({"name": name})), 400, &format!("PATCH {path} long name"));
+            assert_status(
+                &server.patch(&path, &json!({"name": name})),
+                400,
+                &format!("PATCH {path} long name"),
+            );
         }
     }
     assert_eq!(f.snapshot(&server), before);
@@ -765,16 +1182,35 @@ fn spec_3_9_payee_names_are_up_to_200_characters() {
     let server = Server::start();
     let plan = server.plan_id("Household");
     let url = format!("/plans/{plan}/payees");
-    for name in ["a".repeat(101), "a".repeat(200), "😀".repeat(200), "e\u{301}".repeat(100)] {
-        assert_eq!(server.create(&url, &json!({"name": name}))["name"], name.as_str());
+    for name in [
+        "a".repeat(101),
+        "a".repeat(200),
+        "😀".repeat(200),
+        "e\u{301}".repeat(100),
+    ] {
+        assert_eq!(
+            server.create(&url, &json!({"name": name}))["name"],
+            name.as_str()
+        );
     }
     let shop = server.create_payee(&plan, "Corner Shop");
     let shop_url = format!("{url}/{}", id_of(&shop));
     let long = "b".repeat(200);
-    assert_eq!(server.patch_ok(&shop_url, &json!({"name": long}))["name"], long.as_str());
+    assert_eq!(
+        server.patch_ok(&shop_url, &json!({"name": long}))["name"],
+        long.as_str()
+    );
     for name in ["a".repeat(201), "😀".repeat(201), "e\u{301}".repeat(101)] {
-        assert_status(&server.post(&url, &json!({"name": name})), 400, "POST payee with 201+ characters");
-        assert_status(&server.patch(&shop_url, &json!({"name": name})), 400, "PATCH payee with 201+ characters");
+        assert_status(
+            &server.post(&url, &json!({"name": name})),
+            400,
+            "POST payee with 201+ characters",
+        );
+        assert_status(
+            &server.patch(&shop_url, &json!({"name": name})),
+            400,
+            "PATCH payee with 201+ characters",
+        );
     }
     assert_eq!(server.payees(&plan).len(), 5);
     assert_eq!(server.get_json(&shop_url)["name"], long.as_str());
@@ -786,22 +1222,39 @@ fn spec_3_9_notes_are_up_to_500_characters() {
     let f = Fixture::new(&server, "Household");
     let bills = id_of(&f.group);
     for note in ["a".repeat(500), "😀".repeat(500), "e\u{301}".repeat(250)] {
-        let account = server.create_account(&f.plan, &json!({"name": "A", "type": "cash", "note": note}));
+        let account =
+            server.create_account(&f.plan, &json!({"name": "A", "type": "cash", "note": note}));
         assert_eq!(account["note"], note.as_str());
-        let category = server.create(&f.path("/categories"), &json!({"group_id": bills, "name": "C", "note": note}));
+        let category = server.create(
+            &f.path("/categories"),
+            &json!({"group_id": bills, "name": "C", "note": note}),
+        );
         assert_eq!(category["note"], note.as_str());
         for path in [f.account(), f.category(), f.payment_category()] {
-            assert_eq!(server.patch_ok(&path, &json!({"note": note}))["note"], note.as_str());
+            assert_eq!(
+                server.patch_ok(&path, &json!({"note": note}))["note"],
+                note.as_str()
+            );
         }
     }
     let before = f.snapshot(&server);
     for note in ["a".repeat(501), "😀".repeat(501), "e\u{301}".repeat(251)] {
-        let res = server.post(&f.path("/accounts"), &json!({"name": "A", "type": "cash", "note": note}));
+        let res = server.post(
+            &f.path("/accounts"),
+            &json!({"name": "A", "type": "cash", "note": note}),
+        );
         assert_status(&res, 400, "POST account with a long note");
-        let res = server.post(&f.path("/categories"), &json!({"group_id": bills, "name": "C", "note": note}));
+        let res = server.post(
+            &f.path("/categories"),
+            &json!({"group_id": bills, "name": "C", "note": note}),
+        );
         assert_status(&res, 400, "POST category with a long note");
         for path in [f.account(), f.category(), f.payment_category()] {
-            assert_status(&server.patch(&path, &json!({"note": note})), 400, &format!("PATCH {path} long note"));
+            assert_status(
+                &server.patch(&path, &json!({"note": note})),
+                400,
+                &format!("PATCH {path} long note"),
+            );
         }
     }
     assert_eq!(f.snapshot(&server), before);
@@ -812,14 +1265,32 @@ fn spec_3_9_notes_may_be_empty_or_blank_and_are_stored_exactly() {
     let server = Server::start();
     let f = Fixture::new(&server, "Household");
     let bills = id_of(&f.group);
-    for note in ["", " ", "\n", "  due on the 1st  ", "line 1\nline 2", "Cafe\u{301}"] {
-        let account = server.create_account(&f.plan, &json!({"name": "A", "type": "cash", "note": note}));
+    for note in [
+        "",
+        " ",
+        "\n",
+        "  due on the 1st  ",
+        "line 1\nline 2",
+        "Cafe\u{301}",
+    ] {
+        let account =
+            server.create_account(&f.plan, &json!({"name": "A", "type": "cash", "note": note}));
         assert_eq!(account["note"], note, "POST account note {note:?}");
-        assert_eq!(server.get_json(&f.path(&format!("/accounts/{}", id_of(&account))))["note"], note);
-        let category = server.create(&f.path("/categories"), &json!({"group_id": bills, "name": "C", "note": note}));
+        assert_eq!(
+            server.get_json(&f.path(&format!("/accounts/{}", id_of(&account))))["note"],
+            note
+        );
+        let category = server.create(
+            &f.path("/categories"),
+            &json!({"group_id": bills, "name": "C", "note": note}),
+        );
         assert_eq!(category["note"], note, "POST category note {note:?}");
         for path in [f.account(), f.category()] {
-            assert_eq!(server.patch_ok(&path, &json!({"note": note}))["note"], note, "PATCH {path} note {note:?}");
+            assert_eq!(
+                server.patch_ok(&path, &json!({"note": note}))["note"],
+                note,
+                "PATCH {path} note {note:?}"
+            );
             assert_eq!(server.get_json(&path)["note"], note);
         }
     }
@@ -830,14 +1301,27 @@ fn spec_3_9_plan_content_names_are_stored_exactly() {
     let server = Server::start();
     let f = Fixture::new(&server, "Household");
     let bills = id_of(&f.group);
-    for name in ["  Spaced  ", "a\tb", "Cafe\u{301}", "Café", "<b>&amp;</b> \"q\" \\ /", "\u{200b}"] {
+    for name in [
+        "  Spaced  ",
+        "a\tb",
+        "Cafe\u{301}",
+        "Café",
+        "<b>&amp;</b> \"q\" \\ /",
+        "\u{200b}",
+    ] {
         let account = server.create_account(&f.plan, &json!({"name": name, "type": "checking"}));
         assert_eq!(account["name"], name);
         assert_eq!(server.create_payee(&f.plan, name)["name"], name);
         let group = server.create_group(&f.plan, name);
-        assert_eq!(server.get_json(&f.path(&format!("/category_groups/{}", id_of(&group))))["name"], name);
+        assert_eq!(
+            server.get_json(&f.path(&format!("/category_groups/{}", id_of(&group))))["name"],
+            name
+        );
         let category = server.create_category(&f.plan, &bills, name);
-        assert_eq!(server.get_json(&f.path(&format!("/categories/{}", id_of(&category))))["name"], name);
+        assert_eq!(
+            server.get_json(&f.path(&format!("/categories/{}", id_of(&category))))["name"],
+            name
+        );
     }
 }
 
@@ -847,14 +1331,45 @@ fn spec_3_9_plan_content_names_must_have_a_non_white_space_character() {
     let f = Fixture::new(&server, "Household");
     let before = f.snapshot(&server);
     let bills = id_of(&f.group);
-    for name in [" ", "\t", "\u{a0}", "\u{2003}\u{202f}", "\u{85}", "\u{b}\u{c}", "\u{1680}"] {
+    for name in [
+        " ",
+        "\t",
+        "\u{a0}",
+        "\u{2003}\u{202f}",
+        "\u{85}",
+        "\u{b}\u{c}",
+        "\u{1680}",
+    ] {
         let what = format!("{name:?}");
-        assert_status(&server.post(&f.path("/accounts"), &json!({"name": name, "type": "cash"})), 400, &what);
-        assert_status(&server.post(&f.path("/payees"), &json!({"name": name})), 400, &what);
-        assert_status(&server.post(&f.path("/category_groups"), &json!({"name": name})), 400, &what);
-        assert_status(&server.post(&f.path("/categories"), &json!({"group_id": bills, "name": name})), 400, &what);
+        assert_status(
+            &server.post(&f.path("/accounts"), &json!({"name": name, "type": "cash"})),
+            400,
+            &what,
+        );
+        assert_status(
+            &server.post(&f.path("/payees"), &json!({"name": name})),
+            400,
+            &what,
+        );
+        assert_status(
+            &server.post(&f.path("/category_groups"), &json!({"name": name})),
+            400,
+            &what,
+        );
+        assert_status(
+            &server.post(
+                &f.path("/categories"),
+                &json!({"group_id": bills, "name": name}),
+            ),
+            400,
+            &what,
+        );
         for path in [f.account(), f.payee(), f.group(), f.category()] {
-            assert_status(&server.patch(&path, &json!({"name": name})), 400, &format!("PATCH {path} {what}"));
+            assert_status(
+                &server.patch(&path, &json!({"name": name})),
+                400,
+                &format!("PATCH {path} {what}"),
+            );
         }
     }
     assert_eq!(f.snapshot(&server), before);
@@ -876,12 +1391,27 @@ fn spec_3_9_accounts_groups_and_categories_may_share_names() {
     let r2 = server.create_category(&plan, &g1, "Rent");
     let r3 = server.create_category(&plan, &g2, "Visa");
     assert_ne!(r1["id"], r2["id"]);
-    server.patch_ok(&format!("/plans/{plan}/categories/{}", id_of(&r3)), &json!({"name": "Rent", "group_id": g1}));
-    assert_eq!(names_of(&server.accounts(&plan)), ["Checking", "Checking", "Visa", "Visa"]);
+    server.patch_ok(
+        &format!("/plans/{plan}/categories/{}", id_of(&r3)),
+        &json!({"name": "Rent", "group_id": g1}),
+    );
+    assert_eq!(
+        names_of(&server.accounts(&plan)),
+        ["Checking", "Checking", "Visa", "Visa"]
+    );
     let groups = server.groups(&plan);
-    assert_eq!(names_of(&groups), ["Credit Card Payments", "Bills", "Bills"]);
-    assert_eq!(names_of(groups[0]["categories"].as_array().unwrap()), ["Visa", "Visa"]);
-    assert_eq!(names_of(groups[1]["categories"].as_array().unwrap()), ["Rent", "Rent", "Rent"]);
+    assert_eq!(
+        names_of(&groups),
+        ["Credit Card Payments", "Bills", "Bills"]
+    );
+    assert_eq!(
+        names_of(groups[0]["categories"].as_array().unwrap()),
+        ["Visa", "Visa"]
+    );
+    assert_eq!(
+        names_of(groups[1]["categories"].as_array().unwrap()),
+        ["Rent", "Rent", "Rent"]
+    );
 }
 
 // ---- 3.10 ----
@@ -893,17 +1423,39 @@ fn spec_3_10_null_for_non_nullable_plan_content_fields_returns_400() {
     let before = f.snapshot(&server);
     let bills = id_of(&f.group);
     for (path, body) in [
-        (f.path("/accounts"), json!({"name": null, "type": "checking"})),
+        (
+            f.path("/accounts"),
+            json!({"name": null, "type": "checking"}),
+        ),
         (f.path("/accounts"), json!({"name": "A", "type": null})),
-        (f.path("/accounts"), json!({"name": "A", "type": "checking", "starting_balance": null})),
-        (f.path("/accounts"), json!({"name": "A", "type": "checking", "starting_balance": null, "starting_date": START_DATE})),
-        (f.path("/accounts"), json!({"name": "A", "type": "checking", "starting_balance": 1000, "starting_date": null})),
+        (
+            f.path("/accounts"),
+            json!({"name": "A", "type": "checking", "starting_balance": null}),
+        ),
+        (
+            f.path("/accounts"),
+            json!({"name": "A", "type": "checking", "starting_balance": null, "starting_date": START_DATE}),
+        ),
+        (
+            f.path("/accounts"),
+            json!({"name": "A", "type": "checking", "starting_balance": 1000, "starting_date": null}),
+        ),
         (f.path("/payees"), json!({"name": null})),
         (f.path("/category_groups"), json!({"name": null})),
-        (f.path("/categories"), json!({"group_id": null, "name": "Rent"})),
-        (f.path("/categories"), json!({"group_id": bills, "name": null})),
+        (
+            f.path("/categories"),
+            json!({"group_id": null, "name": "Rent"}),
+        ),
+        (
+            f.path("/categories"),
+            json!({"group_id": bills, "name": null}),
+        ),
     ] {
-        assert_status(&server.post(&path, &body), 400, &format!("POST {path} {body}"));
+        assert_status(
+            &server.post(&path, &body),
+            400,
+            &format!("POST {path} {body}"),
+        );
     }
     for (path, body) in [
         (f.account(), json!({"name": null})),
@@ -917,7 +1469,11 @@ fn spec_3_10_null_for_non_nullable_plan_content_fields_returns_400() {
         (f.category(), json!({"group_id": null})),
         (f.payment_category(), json!({"hidden": null})),
     ] {
-        assert_status(&server.patch(&path, &body), 400, &format!("PATCH {path} {body}"));
+        assert_status(
+            &server.patch(&path, &body),
+            400,
+            &format!("PATCH {path} {body}"),
+        );
     }
     assert_eq!(f.snapshot(&server), before);
 }
@@ -932,7 +1488,11 @@ fn spec_3_10_null_starting_date_returns_400_even_when_unused() {
         json!({"name": "A", "type": "creditCard", "starting_date": null}),
         json!({"name": "A", "type": "otherLiability", "starting_balance": 0, "starting_date": null, "note": null}),
     ] {
-        assert_status(&server.post(&format!("/plans/{plan}/accounts"), &body), 400, &format!("POST {body}"));
+        assert_status(
+            &server.post(&format!("/plans/{plan}/accounts"), &body),
+            400,
+            &format!("POST {body}"),
+        );
     }
 }
 
@@ -940,11 +1500,27 @@ fn spec_3_10_null_starting_date_returns_400_even_when_unused() {
 fn spec_3_10_null_note_clears_it() {
     let server = Server::start();
     let f = Fixture::new(&server, "Household");
-    for path in [f.account(), f.visa_account(), f.category(), f.payment_category()] {
-        assert_eq!(server.patch_ok(&path, &json!({"note": "something"}))["note"], "something");
+    for path in [
+        f.account(),
+        f.visa_account(),
+        f.category(),
+        f.payment_category(),
+    ] {
+        assert_eq!(
+            server.patch_ok(&path, &json!({"note": "something"}))["note"],
+            "something"
+        );
         let patched = server.patch_ok(&path, &json!({"note": null}));
-        assert_matches(&patched, &json!({"note": null}), &format!("PATCH {path} note null"));
-        assert_matches(&server.get_json(&path), &json!({"note": null}), &format!("GET {path} after clearing note"));
+        assert_matches(
+            &patched,
+            &json!({"note": null}),
+            &format!("PATCH {path} note null"),
+        );
+        assert_matches(
+            &server.get_json(&path),
+            &json!({"note": null}),
+            &format!("GET {path} after clearing note"),
+        );
     }
 }
 
@@ -954,15 +1530,26 @@ fn spec_3_10_plan_content_patch_changes_only_present_fields() {
     let f = Fixture::new(&server, "Household");
     server.patch_ok(&f.account(), &json!({"note": "n"}));
     let patched = server.patch_ok(&f.account(), &json!({"name": "Main"}));
-    assert_matches(&patched, &json!({"name": "Main", "note": "n", "closed": false, "balance": 2500000}), "account");
+    assert_matches(
+        &patched,
+        &json!({"name": "Main", "note": "n", "closed": false, "balance": 2500000}),
+        "account",
+    );
     server.patch_ok(&f.category(), &json!({"note": "n", "hidden": true}));
     let patched = server.patch_ok(&f.category(), &json!({"name": "Rent 2"}));
     let want = json!({"name": "Rent 2", "note": "n", "hidden": true, "group_id": id_of(&f.group)});
     assert_matches(&patched, &want, "category");
     server.patch_ok(&f.group(), &json!({"hidden": true}));
     let patched = server.patch_ok(&f.group(), &json!({"name": "Monthly"}));
-    assert_matches(&patched, &json!({"name": "Monthly", "hidden": true}), "group");
-    assert_eq!(server.patch_ok(&f.group(), &json!({"hidden": false}))["name"], "Monthly");
+    assert_matches(
+        &patched,
+        &json!({"name": "Monthly", "hidden": true}),
+        "group",
+    );
+    assert_eq!(
+        server.patch_ok(&f.group(), &json!({"hidden": false}))["name"],
+        "Monthly"
+    );
 }
 
 #[test]
@@ -984,7 +1571,11 @@ fn spec_3_10_plan_content_patch_without_known_fields_changes_nothing() {
         for body in [json!({}), json!({"nickname": "x"})] {
             let res = server.patch(&path, &body);
             assert_status(&res, 200, &format!("PATCH {path} {body}"));
-            assert_matches(&res.json(), &spec_fields(&was), &format!("PATCH {path} {body}"));
+            assert_matches(
+                &res.json(),
+                &spec_fields(&was),
+                &format!("PATCH {path} {body}"),
+            );
         }
     }
     assert_eq!(f.snapshot(&server), before);
@@ -1007,15 +1598,36 @@ fn spec_3_11_failed_account_post_creates_nothing() {
         json!({"name": "", "type": "creditCard", "starting_balance": -1, "starting_date": START_DATE}),
         json!({"name": "Checking", "type": "checking", "starting_balance": 1000, "starting_date": "2026-13-01"}),
     ] {
-        assert_status(&server.post(&format!("/plans/{plan}/accounts"), &body), 400, &format!("POST {body}"));
-        assert!(server.accounts(&plan).is_empty(), "POST {body} created an account");
-        assert!(server.payees(&plan).is_empty(), "POST {body} created payees: {:?}", server.payees(&plan));
-        assert_eq!(server.groups(&plan), before, "POST {body} created a payment category");
+        assert_status(
+            &server.post(&format!("/plans/{plan}/accounts"), &body),
+            400,
+            &format!("POST {body}"),
+        );
+        assert!(
+            server.accounts(&plan).is_empty(),
+            "POST {body} created an account"
+        );
+        assert!(
+            server.payees(&plan).is_empty(),
+            "POST {body} created payees: {:?}",
+            server.payees(&plan)
+        );
+        assert_eq!(
+            server.groups(&plan),
+            before,
+            "POST {body} created a payment category"
+        );
     }
     let visa = server.add_account(&plan, "Visa", "creditCard", -350000);
-    assert_eq!(names_of(&server.payees(&plan)), ["Transfer : Visa", "Starting Balance"]);
+    assert_eq!(
+        names_of(&server.payees(&plan)),
+        ["Transfer : Visa", "Starting Balance"]
+    );
     let listed = server.groups(&plan)[0]["categories"].clone();
-    assert_eq!(ids_of(listed.as_array().unwrap()), [str_field(&visa, "payment_category_id")]);
+    assert_eq!(
+        ids_of(listed.as_array().unwrap()),
+        [str_field(&visa, "payment_category_id")]
+    );
 }
 
 #[test]
@@ -1031,15 +1643,33 @@ fn spec_3_11_failed_zero_balance_account_post_creates_nothing() {
         json!({"name": "Wallet", "type": "cash", "starting_balance": 0, "starting_date": 5}),
         json!({"name": "Car", "type": "otherAsset", "starting_date": "1899-12-31"}),
     ] {
-        assert_status(&server.post(&f.path("/accounts"), &body), 400, &format!("POST {body}"));
+        assert_status(
+            &server.post(&f.path("/accounts"), &body),
+            400,
+            &format!("POST {body}"),
+        );
         assert_eq!(f.snapshot(&server), before, "POST {body} changed the plan");
     }
     let amex = server.add_account(&f.plan, "Amex", "creditCard", 0);
-    let transfer_names: Vec<String> = names_of(&server.payees(&f.plan)).into_iter().filter(|n| n == "Transfer : Amex").collect();
-    assert_eq!(transfer_names.len(), 1, "payees: {:?}", server.payees(&f.plan));
+    let transfer_names: Vec<String> = names_of(&server.payees(&f.plan))
+        .into_iter()
+        .filter(|n| n == "Transfer : Amex")
+        .collect();
+    assert_eq!(
+        transfer_names.len(),
+        1,
+        "payees: {:?}",
+        server.payees(&f.plan)
+    );
     let payment = server.groups(&f.plan)[0]["categories"].clone();
     let payment_ids = ids_of(payment.as_array().unwrap());
-    assert_eq!(payment_ids, [str_field(&f.visa, "payment_category_id"), str_field(&amex, "payment_category_id")]);
+    assert_eq!(
+        payment_ids,
+        [
+            str_field(&f.visa, "payment_category_id"),
+            str_field(&amex, "payment_category_id")
+        ]
+    );
 }
 
 #[test]
@@ -1057,8 +1687,16 @@ fn spec_3_11_failed_account_patch_changes_nothing() {
         (json!({"note": null, "name": ""}), 400),
         (json!({"name": "Gold", "note": "x".repeat(501)}), 400),
     ] {
-        assert_status(&server.patch(&f.visa_account(), &body), status, &format!("PATCH Visa {body}"));
-        assert_eq!(f.snapshot(&server), before, "PATCH Visa {body} changed something");
+        assert_status(
+            &server.patch(&f.visa_account(), &body),
+            status,
+            &format!("PATCH Visa {body}"),
+        );
+        assert_eq!(
+            f.snapshot(&server),
+            before,
+            "PATCH Visa {body} changed something"
+        );
     }
 }
 
@@ -1068,11 +1706,26 @@ fn spec_3_11_failed_category_and_group_patches_change_nothing() {
     let f = Fixture::new(&server, "Household");
     let before = f.snapshot(&server);
     for (path, body) in [
-        (f.category(), json!({"name": "X", "note": "n", "hidden": true, "group_id": "no-such-group"})),
-        (f.category(), json!({"name": "X", "note": "n", "group_id": id_of(&f.internal)})),
-        (f.category(), json!({"group_id": id_of(&f.group), "name": "X", "hidden": "yes"})),
-        (f.payment_category(), json!({"note": "n", "hidden": true, "name": "Card"})),
-        (f.payment_category(), json!({"note": "n", "hidden": true, "group_id": id_of(&f.group)})),
+        (
+            f.category(),
+            json!({"name": "X", "note": "n", "hidden": true, "group_id": "no-such-group"}),
+        ),
+        (
+            f.category(),
+            json!({"name": "X", "note": "n", "group_id": id_of(&f.internal)}),
+        ),
+        (
+            f.category(),
+            json!({"group_id": id_of(&f.group), "name": "X", "hidden": "yes"}),
+        ),
+        (
+            f.payment_category(),
+            json!({"note": "n", "hidden": true, "name": "Card"}),
+        ),
+        (
+            f.payment_category(),
+            json!({"note": "n", "hidden": true, "group_id": id_of(&f.group)}),
+        ),
         (f.group(), json!({"name": "X", "hidden": "yes"})),
         (f.group(), json!({"hidden": true, "name": ""})),
         (f.internal_group(), json!({"hidden": true})),
@@ -1080,8 +1733,16 @@ fn spec_3_11_failed_category_and_group_patches_change_nothing() {
         (f.transfer_payee(), json!({"name": "Main"})),
     ] {
         let res = server.patch(&path, &body);
-        assert!(res.status == 400 || res.status == 409, "PATCH {path} {body}: status {}", res.status);
-        assert_eq!(f.snapshot(&server), before, "PATCH {path} {body} changed something");
+        assert!(
+            res.status == 400 || res.status == 409,
+            "PATCH {path} {body}: status {}",
+            res.status
+        );
+        assert_eq!(
+            f.snapshot(&server),
+            before,
+            "PATCH {path} {body} changed something"
+        );
     }
 }
 
@@ -1090,7 +1751,11 @@ fn spec_3_11_failed_deletes_change_nothing() {
     let server = Server::start();
     let f = Fixture::new(&server, "Household");
     let before = f.snapshot(&server);
-    let starting_balance = server.payees(&f.plan).into_iter().find(|p| p["name"] == "Starting Balance").unwrap();
+    let starting_balance = server
+        .payees(&f.plan)
+        .into_iter()
+        .find(|p| p["name"] == "Starting Balance")
+        .unwrap();
     for path in [
         f.account(),
         f.visa_account(),
@@ -1098,11 +1763,22 @@ fn spec_3_11_failed_deletes_change_nothing() {
         f.internal_group(),
         f.transfer_payee(),
         f.path(&format!("/payees/{}", id_of(&starting_balance))),
-        f.path(&format!("/payees/{}", str_field(&f.visa, "transfer_payee_id"))),
+        f.path(&format!(
+            "/payees/{}",
+            str_field(&f.visa, "transfer_payee_id")
+        )),
     ] {
         let res = server.delete(&path);
-        assert!(res.status == 400 || res.status == 409, "DELETE {path}: status {}", res.status);
-        assert_eq!(f.snapshot(&server), before, "DELETE {path} changed something");
+        assert!(
+            res.status == 400 || res.status == 409,
+            "DELETE {path}: status {}",
+            res.status
+        );
+        assert_eq!(
+            f.snapshot(&server),
+            before,
+            "DELETE {path} changed something"
+        );
     }
 }
 
@@ -1120,8 +1796,16 @@ fn spec_3_11_concurrent_payee_creates_with_one_name_succeed_once() {
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    assert_eq!(statuses.iter().filter(|&&s| s == 201).count(), 1, "statuses {statuses:?}");
-    assert_eq!(statuses.iter().filter(|&&s| s == 409).count(), 15, "statuses {statuses:?}");
+    assert_eq!(
+        statuses.iter().filter(|&&s| s == 201).count(),
+        1,
+        "statuses {statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|&&s| s == 409).count(),
+        15,
+        "statuses {statuses:?}"
+    );
     assert_eq!(server.payees(&plan).len(), 1);
 }
 
@@ -1130,7 +1814,12 @@ fn spec_3_11_concurrent_payee_renames_to_one_name_succeed_once() {
     let server = Server::start();
     let plan = server.plan_id("Household");
     let urls: Vec<String> = (0..16)
-        .map(|i| format!("/plans/{plan}/payees/{}", id_of(&server.create_payee(&plan, &format!("Payee {i}")))))
+        .map(|i| {
+            format!(
+                "/plans/{plan}/payees/{}",
+                id_of(&server.create_payee(&plan, &format!("Payee {i}")))
+            )
+        })
         .collect();
     let statuses: Vec<u16> = std::thread::scope(|s| {
         let handles: Vec<_> = urls
@@ -1142,9 +1831,21 @@ fn spec_3_11_concurrent_payee_renames_to_one_name_succeed_once() {
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    assert_eq!(statuses.iter().filter(|&&s| s == 200).count(), 1, "statuses {statuses:?}");
-    assert_eq!(statuses.iter().filter(|&&s| s == 409).count(), 15, "statuses {statuses:?}");
-    let named = server.payees(&plan).into_iter().filter(|p| p["name"] == "Corner Shop").count();
+    assert_eq!(
+        statuses.iter().filter(|&&s| s == 200).count(),
+        1,
+        "statuses {statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|&&s| s == 409).count(),
+        15,
+        "statuses {statuses:?}"
+    );
+    let named = server
+        .payees(&plan)
+        .into_iter()
+        .filter(|p| p["name"] == "Corner Shop")
+        .count();
     assert_eq!(named, 1);
 }
 
@@ -1156,13 +1857,18 @@ fn spec_3_11_concurrent_starting_balances_share_one_payee() {
         let handles: Vec<_> = (0..16)
             .map(|i| {
                 let (server, plan) = (&server, &plan);
-                s.spawn(move || server.add_account(plan, &format!("Account {i}"), "checking", 1000 + i))
+                s.spawn(move || {
+                    server.add_account(plan, &format!("Account {i}"), "checking", 1000 + i)
+                })
             })
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
     let payees = server.payees(&plan);
-    let starting = payees.iter().filter(|p| p["name"] == "Starting Balance").count();
+    let starting = payees
+        .iter()
+        .filter(|p| p["name"] == "Starting Balance")
+        .count();
     assert_eq!(starting, 1, "payees: {payees:?}");
     assert_eq!(payees.len(), 17, "payees: {payees:?}");
     for account in &accounts {
@@ -1180,13 +1886,17 @@ fn spec_3_11_concurrent_category_creates_all_land_in_the_group() {
         let handles: Vec<_> = (0..16)
             .map(|i| {
                 let (server, plan, bills) = (&server, &plan, &bills);
-                s.spawn(move || id_of(&server.create_category(plan, bills, &format!("Category {i}"))))
+                s.spawn(move || {
+                    id_of(&server.create_category(plan, bills, &format!("Category {i}")))
+                })
             })
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
     let group = server.get_json(&format!("/plans/{plan}/category_groups/{bills}"));
-    let listed: HashSet<String> = ids_of(group["categories"].as_array().unwrap()).into_iter().collect();
+    let listed: HashSet<String> = ids_of(group["categories"].as_array().unwrap())
+        .into_iter()
+        .collect();
     assert_eq!(listed.len(), 16, "group: {group}");
     assert_eq!(listed, ids.into_iter().collect::<HashSet<_>>());
 }
@@ -1202,7 +1912,10 @@ fn spec_3_12_plan_content_lists_are_arrays() {
         assert!(body.is_array(), "GET {rest} returned {body}");
     }
     let group = server.groups(&plan)[0].clone();
-    assert!(group["categories"].is_array(), "categories of a group: {group}");
+    assert!(
+        group["categories"].is_array(),
+        "categories of a group: {group}"
+    );
 }
 
 // ---- 4.4 ----
@@ -1213,7 +1926,11 @@ fn spec_4_4_deleting_plan_deletes_its_contents() {
     let f = Fixture::new(&server, "Household");
     let keep = Fixture::new(&server, "Keep");
     let kept = keep.snapshot(&server);
-    assert_status(&server.delete(&format!("/plans/{}", f.plan)), 204, "DELETE plan");
+    assert_status(
+        &server.delete(&format!("/plans/{}", f.plan)),
+        204,
+        "DELETE plan",
+    );
     for path in [
         f.path("/accounts"),
         f.path("/payees"),
@@ -1226,10 +1943,22 @@ fn spec_4_4_deleting_plan_deletes_its_contents() {
         f.category(),
         f.payment_category(),
     ] {
-        assert_error(&server.get(&path), 404, &format!("GET {path} after deleting its plan"));
+        assert_error(
+            &server.get(&path),
+            404,
+            &format!("GET {path} after deleting its plan"),
+        );
     }
-    assert_error(&server.post(&f.path("/payees"), &json!({"name": "Bakery"})), 404, "POST payee to a deleted plan");
-    assert_eq!(keep.snapshot(&server), kept, "deleting one plan changed another");
+    assert_error(
+        &server.post(&f.path("/payees"), &json!({"name": "Bakery"})),
+        404,
+        "POST payee to a deleted plan",
+    );
+    assert_eq!(
+        keep.snapshot(&server),
+        kept,
+        "deleting one plan changed another"
+    );
 }
 
 // ---- 4.5 ----
@@ -1254,13 +1983,25 @@ fn spec_4_5_paths_to_another_plans_contents_return_404() {
     for rest in &foreign {
         let path = b.path(rest);
         assert_error(&server.get(&path), 404, &format!("GET {path}"));
-        assert_error(&server.patch(&path, &json!({"name": "Hijacked"})), 404, &format!("PATCH {path}"));
+        assert_error(
+            &server.patch(&path, &json!({"name": "Hijacked"})),
+            404,
+            &format!("PATCH {path}"),
+        );
         if !rest.starts_with("/categories/") {
             assert_error(&server.delete(&path), 404, &format!("DELETE {path}"));
         }
     }
-    assert_eq!(a.snapshot(&server), a_before, "requests through plan B changed plan A");
-    assert_eq!(b.snapshot(&server), b_before, "requests through plan B changed plan B");
+    assert_eq!(
+        a.snapshot(&server),
+        a_before,
+        "requests through plan B changed plan A"
+    );
+    assert_eq!(
+        b.snapshot(&server),
+        b_before,
+        "requests through plan B changed plan B"
+    );
 }
 
 #[test]
@@ -1271,7 +2012,10 @@ fn spec_4_5_body_references_to_another_plans_groups_return_400() {
     let a_before = a.snapshot(&server);
     let b_before = b.snapshot(&server);
     for group in [id_of(&a.group), id_of(&a.internal)] {
-        let res = server.post(&b.path("/categories"), &json!({"group_id": group, "name": "Sneaky"}));
+        let res = server.post(
+            &b.path("/categories"),
+            &json!({"group_id": group, "name": "Sneaky"}),
+        );
         assert_error(&res, 400, "POST category into another plan's group");
         let res = server.patch(&b.category(), &json!({"group_id": group}));
         assert_error(&res, 400, "move a category into another plan's group");
@@ -1285,8 +2029,16 @@ fn spec_4_5_lists_show_only_the_plans_own_contents() {
     let server = Server::start();
     let a = Fixture::new(&server, "A");
     let b = server.plan_id("B");
-    assert!(server.accounts(&b).is_empty(), "plan B lists accounts: {:?}", server.accounts(&b));
-    assert!(server.payees(&b).is_empty(), "plan B lists payees: {:?}", server.payees(&b));
+    assert!(
+        server.accounts(&b).is_empty(),
+        "plan B lists accounts: {:?}",
+        server.accounts(&b)
+    );
+    assert!(
+        server.payees(&b).is_empty(),
+        "plan B lists payees: {:?}",
+        server.payees(&b)
+    );
     let groups = server.groups(&b);
     assert_eq!(groups.len(), 1, "plan B lists groups: {groups:?}");
     assert_eq!(groups[0]["categories"], json!([]));
@@ -1303,9 +2055,15 @@ fn spec_4_5_payee_names_are_unique_only_within_a_plan() {
     let in_b = server.create_payee(&b, "Corner Shop");
     assert_ne!(in_a["id"], in_b["id"]);
     let other = server.create_payee(&b, "Bakery");
-    let res = server.patch(&format!("/plans/{a}/payees/{}", id_of(&in_a)), &json!({"name": "Bakery"}));
+    let res = server.patch(
+        &format!("/plans/{a}/payees/{}", id_of(&in_a)),
+        &json!({"name": "Bakery"}),
+    );
     assert_status(&res, 200, "rename to a name taken only in another plan");
-    assert_eq!(server.get_json(&format!("/plans/{b}/payees/{}", id_of(&other)))["name"], "Bakery");
+    assert_eq!(
+        server.get_json(&format!("/plans/{b}/payees/{}", id_of(&other)))["name"],
+        "Bakery"
+    );
 }
 
 #[test]
@@ -1316,11 +2074,24 @@ fn spec_4_5_each_plan_has_its_own_starting_balance_payee() {
     server.add_account(&a, "Checking", "checking", 1000);
     server.add_account(&b, "Checking", "checking", 2000);
     let find = |plan: &str| {
-        let found: Vec<Value> = server.payees(plan).into_iter().filter(|p| p["name"] == "Starting Balance").collect();
-        assert_eq!(found.len(), 1, "plan {plan} payees: {:?}", server.payees(plan));
+        let found: Vec<Value> = server
+            .payees(plan)
+            .into_iter()
+            .filter(|p| p["name"] == "Starting Balance")
+            .collect();
+        assert_eq!(
+            found.len(),
+            1,
+            "plan {plan} payees: {:?}",
+            server.payees(plan)
+        );
         id_of(&found[0])
     };
     let (sa, sb) = (find(&a), find(&b));
     assert_ne!(sa, sb, "two plans share a Starting Balance payee");
-    assert_error(&server.get(&format!("/plans/{b}/payees/{sa}")), 404, "plan A's payee through plan B");
+    assert_error(
+        &server.get(&format!("/plans/{b}/payees/{sa}")),
+        404,
+        "plan A's payee through plan B",
+    );
 }

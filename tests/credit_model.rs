@@ -4,7 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use mybudget_testsuite::{Acct, Card, Server, Value, assert_matches, assert_month_identity, credit_entry, id_of, json};
+use mybudget_testsuite::{
+    Acct, Card, Server, Value, assert_matches, assert_month_identity, credit_entry, id_of, json,
+};
 
 const RTA: &str = "ready_to_assign";
 
@@ -123,13 +125,17 @@ fn generate(server: &Server, seed: u64) -> Generated {
             0..=3 => {
                 let a = rng.below(3) as usize;
                 let (c, amount) = pick_cash(&mut rng);
-                post(json!({"account_id": cash[a].id, "date": date, "amount": amount, "category_id": cat_id(c)}));
+                post(
+                    json!({"account_id": cash[a].id, "date": date, "amount": amount, "category_id": cat_id(c)}),
+                );
                 lines.push((month, Place::Cash, c, amount));
             }
             4..=8 | 19 => {
                 let k = rng.below(3) as usize;
                 let (c, amount) = pick_card(&mut rng);
-                post(json!({"account_id": cards[k].id, "date": date, "amount": amount, "category_id": cat_id(c)}));
+                post(
+                    json!({"account_id": cards[k].id, "date": date, "amount": amount, "category_id": cat_id(c)}),
+                );
                 lines.push((month, Place::Card(k), c, amount));
             }
             9 => {
@@ -142,7 +148,9 @@ fn generate(server: &Server, seed: u64) -> Generated {
                     total += amount;
                     lines.push((month, Place::Cash, c, amount));
                 }
-                post(json!({"account_id": cash[a].id, "date": date, "amount": total, "subtransactions": subs}));
+                post(
+                    json!({"account_id": cash[a].id, "date": date, "amount": total, "subtransactions": subs}),
+                );
             }
             10 => {
                 let k = rng.below(3) as usize;
@@ -154,23 +162,31 @@ fn generate(server: &Server, seed: u64) -> Generated {
                     total += amount;
                     lines.push((month, Place::Card(k), c, amount));
                 }
-                post(json!({"account_id": cards[k].id, "date": date, "amount": total, "subtransactions": subs}));
+                post(
+                    json!({"account_id": cards[k].id, "date": date, "amount": total, "subtransactions": subs}),
+                );
             }
             11 => {
                 // Only a tracking account: no line.
                 let t = rng.below(2) as usize;
-                post(json!({"account_id": tracking[t].id, "date": date, "amount": rng.range(-500000, 500000)}));
+                post(
+                    json!({"account_id": tracking[t].id, "date": date, "amount": rng.range(-500000, 500000)}),
+                );
             }
             12 => {
                 // Between a tracking account and a cash account: the cash half is a line.
                 let (a, t) = (rng.below(3) as usize, rng.below(2) as usize);
                 let (c, amount) = pick_cash(&mut rng);
                 if rng.below(2) == 0 {
-                    post(json!({"account_id": tracking[t].id, "date": date, "amount": -amount,
-                                "payee_id": cash[a].payee, "category_id": cat_id(c)}));
+                    post(
+                        json!({"account_id": tracking[t].id, "date": date, "amount": -amount,
+                                "payee_id": cash[a].payee, "category_id": cat_id(c)}),
+                    );
                 } else {
-                    post(json!({"account_id": cash[a].id, "date": date, "amount": amount,
-                                "payee_id": tracking[t].payee, "category_id": cat_id(c)}));
+                    post(
+                        json!({"account_id": cash[a].id, "date": date, "amount": amount,
+                                "payee_id": tracking[t].payee, "category_id": cat_id(c)}),
+                    );
                 }
                 lines.push((month, Place::Cash, c, amount));
             }
@@ -179,23 +195,34 @@ fn generate(server: &Server, seed: u64) -> Generated {
                 let (k, t) = (rng.below(3) as usize, rng.below(2) as usize);
                 let (c, amount) = pick_card(&mut rng);
                 if rng.below(2) == 0 {
-                    post(json!({"account_id": tracking[t].id, "date": date, "amount": -amount,
-                                "payee_id": cards[k].payee, "category_id": cat_id(c)}));
+                    post(
+                        json!({"account_id": tracking[t].id, "date": date, "amount": -amount,
+                                "payee_id": cards[k].payee, "category_id": cat_id(c)}),
+                    );
                 } else {
-                    post(json!({"account_id": cards[k].id, "date": date, "amount": amount,
-                                "payee_id": tracking[t].payee, "category_id": cat_id(c)}));
+                    post(
+                        json!({"account_id": cards[k].id, "date": date, "amount": amount,
+                                "payee_id": tracking[t].payee, "category_id": cat_id(c)}),
+                    );
                 }
                 lines.push((month, Place::Card(k), c, amount));
             }
             14..=16 => {
                 // Between a cash account and a card: a payment or a cash advance.
                 let (a, k) = (rng.below(3) as usize, rng.below(3) as usize);
-                let card_half =
-                    if rng.below(3) == 0 { -rng.range(10000, 150000) } else { rng.range(10000, 300000) };
-                if rng.below(2) == 0 {
-                    post(json!({"account_id": cards[k].id, "date": date, "amount": card_half, "payee_id": cash[a].payee}));
+                let card_half = if rng.below(3) == 0 {
+                    -rng.range(10000, 150000)
                 } else {
-                    post(json!({"account_id": cash[a].id, "date": date, "amount": -card_half, "payee_id": cards[k].payee}));
+                    rng.range(10000, 300000)
+                };
+                if rng.below(2) == 0 {
+                    post(
+                        json!({"account_id": cards[k].id, "date": date, "amount": card_half, "payee_id": cash[a].payee}),
+                    );
+                } else {
+                    post(
+                        json!({"account_id": cash[a].id, "date": date, "amount": -card_half, "payee_id": cards[k].payee}),
+                    );
                 }
                 if card_half > 0 {
                     payments.push((month, k, card_half));
@@ -207,15 +234,19 @@ fn generate(server: &Server, seed: u64) -> Generated {
                 // Between two cards: nothing.
                 let k = rng.below(3) as usize;
                 let to = (k + 1 + rng.below(2) as usize) % 3;
-                post(json!({"account_id": cards[k].id, "date": date, "amount": rng.range(-200000, 200000),
-                            "payee_id": cards[to].payee}));
+                post(
+                    json!({"account_id": cards[k].id, "date": date, "amount": rng.range(-200000, 200000),
+                            "payee_id": cards[to].payee}),
+                );
             }
             _ => {
                 // Between two cash accounts: nothing.
                 let a = rng.below(3) as usize;
                 let to = (a + 1 + rng.below(2) as usize) % 3;
-                post(json!({"account_id": cash[a].id, "date": date, "amount": rng.range(-400000, 400000),
-                            "payee_id": cash[to].payee}));
+                post(
+                    json!({"account_id": cash[a].id, "date": date, "amount": rng.range(-400000, 400000),
+                            "payee_id": cash[to].payee}),
+                );
             }
         }
     }
@@ -227,7 +258,15 @@ fn generate(server: &Server, seed: u64) -> Generated {
         server.assign(&plan, &month_name(month), &categories[i], amount);
         assigned.insert((month, i), amount);
     }
-    Generated { plan, categories, cards: cards.len(), lines, payments, advances, assigned }
+    Generated {
+        plan,
+        categories,
+        cards: cards.len(),
+        lines,
+        payments,
+        advances,
+        assigned,
+    }
 }
 
 /// The months sections 11 and 12 give for the generated plan, months 0 to 13. Nothing
@@ -264,7 +303,15 @@ fn model(g: &Generated) -> Vec<Value> {
     let mut cash_overspending = vec![0i64; n];
     let mut activity_total = vec![0i64; n];
     for m in 0..n {
-        let carry: Vec<i64> = (0..total).map(|i| if m == 0 { 0 } else { available[m - 1][i].max(0) }).collect();
+        let carry: Vec<i64> = (0..total)
+            .map(|i| {
+                if m == 0 {
+                    0
+                } else {
+                    available[m - 1][i].max(0)
+                }
+            })
+            .collect();
         let mut payment_activity = vec![0i64; cards];
         let mut user_entries = Vec::new();
         for c in 0..users {
@@ -288,7 +335,14 @@ fn model(g: &Generated) -> Vec<Value> {
             available[m][i] = avail;
             cash_overspending[m] += cash;
             activity_total[m] += activity;
-            user_entries.push(credit_entry(&g.categories[i], assigned(m, i), activity, avail, cash, credit));
+            user_entries.push(credit_entry(
+                &g.categories[i],
+                assigned(m, i),
+                activity,
+                avail,
+                cash,
+                credit,
+            ));
         }
         for k in 0..cards {
             let activity = payment_activity[k] - payments[m][k];
@@ -296,13 +350,24 @@ fn model(g: &Generated) -> Vec<Value> {
             let cash = (-avail).max(0);
             available[m][k] = avail;
             cash_overspending[m] += cash;
-            entries[m].push(credit_entry(&g.categories[k], assigned(m, k), activity, avail, cash, 0));
+            entries[m].push(credit_entry(
+                &g.categories[k],
+                assigned(m, k),
+                activity,
+                avail,
+                cash,
+                0,
+            ));
         }
         entries[m].extend(user_entries);
     }
 
-    let assigned_total: Vec<i64> = (0..n).map(|m| (0..total).map(|i| assigned(m, i)).sum()).collect();
-    let net: Vec<i64> = (0..n).map(|m| income[m] + advances[m] - assigned_total[m]).collect();
+    let assigned_total: Vec<i64> = (0..n)
+        .map(|m| (0..total).map(|i| assigned(m, i)).sum())
+        .collect();
+    let net: Vec<i64> = (0..n)
+        .map(|m| income[m] + advances[m] - assigned_total[m])
+        .collect();
     let mut months = Vec::new();
     let mut left_over = 0;
     for m in 0..n {
@@ -327,7 +392,14 @@ fn model(g: &Generated) -> Vec<Value> {
     months
 }
 
-const SEEDS: [u64; 6] = [0x9E3779B97F4A7C15, 0x2545F4914F6CDD1D, 12345, 0xDEADBEEF, 0xC0FFEE, 0x5DEECE66D];
+const SEEDS: [u64; 6] = [
+    0x9E3779B97F4A7C15,
+    0x2545F4914F6CDD1D,
+    12345,
+    0xDEADBEEF,
+    0xC0FFEE,
+    0x5DEECE66D,
+];
 
 /// For each seed and checked month, the server's month and the model's.
 fn compare(mut check: impl FnMut(&Generated, &Server, &str, &Value, &Value)) {
@@ -337,16 +409,32 @@ fn compare(mut check: impl FnMut(&Generated, &Server, &str, &Value, &Value)) {
         for expected in model(&g) {
             let month = expected["month"].as_str().unwrap().to_owned();
             let got = server.month(&g.plan, &month);
-            check(&g, &server, &format!("seed {seed:#x}, {month}"), &got, &expected);
+            check(
+                &g,
+                &server,
+                &format!("seed {seed:#x}, {month}"),
+                &got,
+                &expected,
+            );
         }
     }
 }
 
 /// The entry for `category` in the month's `categories`.
 fn entry_in(month: &Value, category: &Value, what: &str) -> Value {
-    let list = month["categories"].as_array().unwrap_or_else(|| panic!("{what}: `categories` isn't an array: {month}"));
-    let found: Vec<&Value> = list.iter().filter(|e| &e["category_id"] == category).collect();
-    assert_eq!(found.len(), 1, "{what}: month lists {category} {} times: {month}", found.len());
+    let list = month["categories"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{what}: `categories` isn't an array: {month}"));
+    let found: Vec<&Value> = list
+        .iter()
+        .filter(|e| &e["category_id"] == category)
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "{what}: month lists {category} {} times: {month}",
+        found.len()
+    );
     found[0].clone()
 }
 
@@ -368,7 +456,11 @@ fn spec_12_4_generated_plans_match_the_model() {
             let entry = entry_in(got, &want["category_id"], what);
             assert_matches(&entry, want, &format!("{what}: payment category"));
             let category = want["category_id"].as_str().unwrap();
-            assert_matches(&server.month_entry(&g.plan, month, category), want, &format!("{what}: GET payment entry"));
+            assert_matches(
+                &server.month_entry(&g.plan, month, category),
+                want,
+                &format!("{what}: GET payment entry"),
+            );
         }
     });
 }

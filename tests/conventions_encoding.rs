@@ -5,7 +5,10 @@ use mybudget_testsuite::{Response, Server, Value};
 fn plans(server: &Server) -> Vec<Value> {
     let res = server.get("/plans");
     assert_eq!(res.status, 200, "GET /plans: {}", res.text());
-    res.json().as_array().expect("GET /plans did not return an array").clone()
+    res.json()
+        .as_array()
+        .expect("GET /plans did not return an array")
+        .clone()
 }
 
 fn assert_status(res: &Response, status: u16, what: &str) {
@@ -54,7 +57,11 @@ fn spec_3_1_rejects_invalid_utf8_in_names_keys_and_ignored_fields() {
             assert_status(&res, 400, &format!("PATCH {what}"));
         }
     }
-    assert_eq!(plans(&server).len(), 1, "invalid UTF-8 bodies created plans");
+    assert_eq!(
+        plans(&server).len(),
+        1,
+        "invalid UTF-8 bodies created plans"
+    );
     assert_eq!(server.get(&path).json()["name"], "Household");
 }
 
@@ -91,7 +98,11 @@ fn spec_3_1_lone_surrogate_after_other_escapes_returns_400() {
         r#"{"name": "Home", "x": "\"\udfff"}"#,
         r#"{"name": "\ud800\\udc00"}"#,
     ] {
-        assert_status(&server.request_raw("POST", "/plans", body), 400, &format!("POST {body}"));
+        assert_status(
+            &server.request_raw("POST", "/plans", body),
+            400,
+            &format!("POST {body}"),
+        );
         let res = server.request_raw("PATCH", &format!("/plans/{id}"), body);
         assert_status(&res, 400, &format!("PATCH {body}"));
     }
@@ -111,7 +122,12 @@ fn spec_3_4_methods_are_case_sensitive() {
     let server = Server::start();
     let id = server.plan_id("Household");
     let plan = format!("/plans/{id}");
-    for (method, path) in [("get", "/plans"), ("post", "/plans"), ("delete", plan.as_str()), ("Patch", plan.as_str())] {
+    for (method, path) in [
+        ("get", "/plans"),
+        ("post", "/plans"),
+        ("delete", plan.as_str()),
+        ("Patch", plan.as_str()),
+    ] {
         let res = server.request_raw(method, path, r#"{"name": "Other"}"#);
         assert_status(&res, 405, &format!("{method} {path}"));
     }

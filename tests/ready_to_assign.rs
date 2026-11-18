@@ -3,12 +3,23 @@
 
 use std::collections::BTreeMap;
 
-use mybudget_testsuite::{Acct, CashBudget, MONTH_FIELDS, Server, Value, assert_fields, assert_matches, entry, id_of, json};
+use mybudget_testsuite::{
+    Acct, CashBudget, MONTH_FIELDS, Server, Value, assert_fields, assert_matches, entry, id_of,
+    json,
+};
 
 const RTA: &str = "ready_to_assign";
 
 /// The Ready to Assign fields of a month (11.6, 11.7).
-fn rta(month: &str, income: i64, assigned: i64, cos_last: i64, left_over: i64, in_future: i64, ready: i64) -> Value {
+fn rta(
+    month: &str,
+    income: i64,
+    assigned: i64,
+    cos_last: i64,
+    left_over: i64,
+    in_future: i64,
+    ready: i64,
+) -> Value {
     json!({"month": month, "income": income, "cash_advances": 0, "assigned": assigned,
            "cash_overspending_last_month": cos_last, "left_over_from_last_month": left_over,
            "assigned_in_future": in_future, "ready_to_assign": ready})
@@ -25,13 +36,23 @@ fn check_month(b: &CashBudget, server: &Server, expected: &Value) {
 /// `ready_to_assign` = `left_over_from_last_month` + `income` + `cash_advances`
 /// - `cash_overspending_last_month` - `assigned` - `assigned_in_future` (11.7).
 fn assert_identity(m: &Value) {
-    let f = |k: &str| m[k].as_i64().unwrap_or_else(|| panic!("`{k}` isn't an integer: {m}"));
+    let f = |k: &str| {
+        m[k].as_i64()
+            .unwrap_or_else(|| panic!("`{k}` isn't an integer: {m}"))
+    };
     let expected = f("left_over_from_last_month") + f("income") + f("cash_advances")
         - f("cash_overspending_last_month")
         - f("assigned")
         - f("assigned_in_future");
-    assert_eq!(f("ready_to_assign"), expected, "11.7's identity doesn't hold: {m}");
-    assert!(f("assigned_in_future") >= 0, "negative assigned_in_future: {m}");
+    assert_eq!(
+        f("ready_to_assign"),
+        expected,
+        "11.7's identity doesn't hold: {m}"
+    );
+    assert!(
+        f("assigned_in_future") >= 0,
+        "negative assigned_in_future: {m}"
+    );
 }
 
 // ---- 11.7 ----
@@ -110,7 +131,11 @@ fn spec_11_7_over_assigning_this_month_stays_negative_until_new_income() {
     let b = CashBudget::new(&server);
     b.txn(&server, &b.checking, "2026-10-01", 1000000, RTA);
     b.assign(&server, "2026-10", &b.groceries, 1500000);
-    check_month(&b, &server, &rta("2026-10", 1000000, 1500000, 0, 0, 0, -500000));
+    check_month(
+        &b,
+        &server,
+        &rta("2026-10", 1000000, 1500000, 0, 0, 0, -500000),
+    );
     check_month(&b, &server, &rta("2026-11", 0, 0, 0, -500000, 0, -500000));
     b.txn(&server, &b.savings, "2026-11-15", 800000, RTA);
     for expected in [
@@ -181,7 +206,11 @@ fn spec_11_7_cash_overspending_comes_out_of_the_following_months() {
     b.assign(&server, "2026-10", &b.groceries, 100000);
     b.txn(&server, &b.checking, "2026-10-10", -150000, &b.groceries);
     // This month's overspending leaves this month's Ready to Assign alone.
-    check_month(&b, &server, &rta("2026-10", 1000000, 100000, 0, 0, 0, 900000));
+    check_month(
+        &b,
+        &server,
+        &rta("2026-10", 1000000, 100000, 0, 0, 0, 900000),
+    );
     check_month(&b, &server, &rta("2026-11", 0, 0, 50000, 900000, 0, 850000));
     check_month(&b, &server, &rta("2026-12", 0, 0, 0, 850000, 0, 850000));
     b.assign(&server, "2026-11", &b.household, 300000);
@@ -226,7 +255,11 @@ fn spec_11_7_spans_the_whole_month_range() {
     ] {
         check_month(&b, &server, &expected);
     }
-    assert_matches(&b.entry(&server, "2999-12", &b.groceries), &entry(&b.groceries, 400000, 0, 400000, 0), "2999-12");
+    assert_matches(
+        &b.entry(&server, "2999-12", &b.groceries),
+        &entry(&b.groceries, 400000, 0, 400000, 0),
+        "2999-12",
+    );
 }
 
 #[test]
@@ -235,15 +268,31 @@ fn spec_11_7_follows_transaction_and_assignment_changes() {
     let b = CashBudget::new(&server);
     let pay = id_of(&b.txn(&server, &b.checking, "2026-10-01", 1000000, RTA));
     b.assign(&server, "2026-10", &b.groceries, 200000);
-    check_month(&b, &server, &rta("2026-10", 1000000, 200000, 0, 0, 0, 800000));
+    check_month(
+        &b,
+        &server,
+        &rta("2026-10", 1000000, 200000, 0, 0, 0, 800000),
+    );
     server.patch_transaction_ok(&b.plan, &pay, &json!({"date": "2026-11-01"}));
     check_month(&b, &server, &rta("2026-10", 0, 200000, 0, 0, 0, -200000));
-    check_month(&b, &server, &rta("2026-11", 1000000, 0, 0, -200000, 0, 800000));
+    check_month(
+        &b,
+        &server,
+        &rta("2026-11", 1000000, 0, 0, -200000, 0, 800000),
+    );
     server.patch_transaction_ok(&b.plan, &pay, &json!({"category_id": b.household}));
     check_month(&b, &server, &rta("2026-11", 0, 0, 0, -200000, 0, -200000));
-    server.patch_transaction_ok(&b.plan, &pay, &json!({"category_id": RTA, "date": "2026-10-01", "amount": 300000}));
+    server.patch_transaction_ok(
+        &b.plan,
+        &pay,
+        &json!({"category_id": RTA, "date": "2026-10-01", "amount": 300000}),
+    );
     b.assign(&server, "2026-10", &b.groceries, 100000);
-    check_month(&b, &server, &rta("2026-10", 300000, 100000, 0, 0, 0, 200000));
+    check_month(
+        &b,
+        &server,
+        &rta("2026-10", 300000, 100000, 0, 0, 0, 200000),
+    );
     assert_eq!(server.delete_transaction(&b.plan, &pay).status, 204);
     check_month(&b, &server, &rta("2026-10", 0, 100000, 0, 0, 0, -100000));
 }
@@ -429,7 +478,10 @@ fn generate(server: &Server, seed: u64) -> Generated {
             }
             _ => {
                 // Between two cash accounts: lines without a category.
-                let to = cash[(rng.below(2) as usize + 1 + cash.iter().position(|a| a.id == account.id).unwrap()) % 3];
+                let to = cash[(rng.below(2) as usize
+                    + 1
+                    + cash.iter().position(|a| a.id == account.id).unwrap())
+                    % 3];
                 server.create_transaction(
                     &b.plan,
                     &json!({"account_id": account.id, "date": date, "amount": rng.range(-400000, 400000),
@@ -445,7 +497,12 @@ fn generate(server: &Server, seed: u64) -> Generated {
         server.assign(&b.plan, &month_name(month), &categories[c], amount);
         assigned.insert((month, c), amount);
     }
-    Generated { b, categories, lines, assigned }
+    Generated {
+        b,
+        categories,
+        lines,
+        assigned,
+    }
 }
 
 /// The months 11.3 to 11.7 give for the generated plan, months 0 to 13. Nothing happens
@@ -467,7 +524,11 @@ fn model(g: &Generated) -> Vec<Value> {
     let mut net = vec![0i64; n];
     for m in 0..n {
         for c in 0..k {
-            let carry = if m == 0 { 0 } else { available[m - 1][c].max(0) };
+            let carry = if m == 0 {
+                0
+            } else {
+                available[m - 1][c].max(0)
+            };
             available[m][c] = carry + assigned(m, c) + activity[m][c];
             if m + 1 < n {
                 cos_last[m + 1] += (-available[m][c]).max(0);
@@ -487,7 +548,15 @@ fn model(g: &Generated) -> Vec<Value> {
         }
         let in_future = if pool < 0 { 0 } else { pool.min(shortfall) };
         let entries: Vec<Value> = (0..k)
-            .map(|c| entry(&g.categories[c], assigned(m, c), activity[m][c], available[m][c], (-available[m][c]).max(0)))
+            .map(|c| {
+                entry(
+                    &g.categories[c],
+                    assigned(m, c),
+                    activity[m][c],
+                    available[m][c],
+                    (-available[m][c]).max(0),
+                )
+            })
             .collect();
         months.push(json!({
             "month": month_name(m), "income": income[m], "cash_advances": 0,
@@ -526,7 +595,11 @@ fn spec_11_4_generated_plans_match_the_model() {
         for expected in model(&g) {
             let month = expected["month"].as_str().unwrap().to_owned();
             let got = g.b.month(&server, &month);
-            assert_matches(&got["categories"], &expected["categories"], &format!("seed {seed:#x}, {month} categories"));
+            assert_matches(
+                &got["categories"],
+                &expected["categories"],
+                &format!("seed {seed:#x}, {month} categories"),
+            );
         }
     }
 }

@@ -3,11 +3,16 @@ use mybudget_testsuite::{Server, Value, json};
 fn plans(server: &Server) -> Vec<Value> {
     let res = server.get("/plans");
     assert_eq!(res.status, 200, "GET /plans: {}", res.text());
-    res.json().as_array().expect("GET /plans did not return an array").clone()
+    res.json()
+        .as_array()
+        .expect("GET /plans did not return an array")
+        .clone()
 }
 
 fn ids(list: &[Value]) -> Vec<&str> {
-    list.iter().map(|p| p["id"].as_str().expect("plan id is not a string")).collect()
+    list.iter()
+        .map(|p| p["id"].as_str().expect("plan id is not a string"))
+        .collect()
 }
 
 // ---- 4.1 ----
@@ -28,7 +33,10 @@ fn spec_4_1_creates_plan_with_default_currency() {
 fn spec_4_1_creates_plan_with_given_currency() {
     let server = Server::start();
     for code in ["EUR", "JPY", "GBP", "USD"] {
-        let res = server.post("/plans", &json!({"name": "Household", "currency_code": code}));
+        let res = server.post(
+            "/plans",
+            &json!({"name": "Household", "currency_code": code}),
+        );
         assert_eq!(res.status, 201, "currency {code}: {}", res.text());
         assert_eq!(res.json()["currency_code"], code);
     }
@@ -38,7 +46,10 @@ fn spec_4_1_creates_plan_with_given_currency() {
 fn spec_4_1_stores_any_three_uppercase_letters() {
     let server = Server::start();
     for code in ["ZZZ", "AAA", "QQQ"] {
-        let res = server.post("/plans", &json!({"name": "Household", "currency_code": code}));
+        let res = server.post(
+            "/plans",
+            &json!({"name": "Household", "currency_code": code}),
+        );
         assert_eq!(res.status, 201, "currency {code}: {}", res.text());
         assert_eq!(res.json()["currency_code"], code);
     }
@@ -47,8 +58,25 @@ fn spec_4_1_stores_any_three_uppercase_letters() {
 #[test]
 fn spec_4_1_rejects_invalid_currency_code() {
     let server = Server::start();
-    for code in ["", "usd", "Usd", "US", "USDD", "U", "U1D", "123", "US ", " USD", "ÜSD", "ＵＳＤ", "U-D"] {
-        let res = server.post("/plans", &json!({"name": "Household", "currency_code": code}));
+    for code in [
+        "",
+        "usd",
+        "Usd",
+        "US",
+        "USDD",
+        "U",
+        "U1D",
+        "123",
+        "US ",
+        " USD",
+        "ÜSD",
+        "ＵＳＤ",
+        "U-D",
+    ] {
+        let res = server.post(
+            "/plans",
+            &json!({"name": "Household", "currency_code": code}),
+        );
         assert_eq!(res.status, 400, "currency {code:?}: {}", res.text());
     }
     assert!(plans(&server).is_empty());
@@ -66,7 +94,14 @@ fn spec_4_1_requires_name() {
 #[test]
 fn spec_4_1_rejects_invalid_name() {
     let server = Server::start();
-    for name in [json!(""), json!("   "), json!("a".repeat(101)), json!(5), json!(null), json!(false)] {
+    for name in [
+        json!(""),
+        json!("   "),
+        json!("a".repeat(101)),
+        json!(5),
+        json!(null),
+        json!(false),
+    ] {
         let res = server.post("/plans", &json!({"name": name}));
         assert_eq!(res.status, 400, "name {name}: {}", res.text());
     }
@@ -99,8 +134,13 @@ fn spec_4_2_lists_oldest_first() {
 #[test]
 fn spec_4_2_list_keeps_order_after_rename_and_delete() {
     let server = Server::start();
-    let created: Vec<String> = (0..5).map(|i| server.plan_id(&format!("Plan {i}"))).collect();
-    let res = server.patch(&format!("/plans/{}", created[0]), &json!({"name": "ZZZ renamed"}));
+    let created: Vec<String> = (0..5)
+        .map(|i| server.plan_id(&format!("Plan {i}")))
+        .collect();
+    let res = server.patch(
+        &format!("/plans/{}", created[0]),
+        &json!({"name": "ZZZ renamed"}),
+    );
     assert_eq!(res.status, 200);
     assert_eq!(server.delete(&format!("/plans/{}", created[2])).status, 204);
     let newest = server.plan_id("Newest");
@@ -150,7 +190,10 @@ fn spec_4_3_patches_currency_code() {
     assert_eq!(plan["id"], id.as_str());
     assert_eq!(plan["name"], "Household");
     assert_eq!(plan["currency_code"], "EUR");
-    assert_eq!(server.get(&format!("/plans/{id}")).json()["currency_code"], "EUR");
+    assert_eq!(
+        server.get(&format!("/plans/{id}")).json()["currency_code"],
+        "EUR"
+    );
     assert_eq!(plans(&server)[0]["currency_code"], "EUR");
 }
 
@@ -172,7 +215,10 @@ fn spec_4_3_patches_name() {
 fn spec_4_3_patches_both_fields() {
     let server = Server::start();
     let id = server.plan_id("Household");
-    let res = server.patch(&format!("/plans/{id}"), &json!({"name": "Ferien", "currency_code": "CHF"}));
+    let res = server.patch(
+        &format!("/plans/{id}"),
+        &json!({"name": "Ferien", "currency_code": "CHF"}),
+    );
     assert_eq!(res.status, 200, "{}", res.text());
     let plan = server.get(&format!("/plans/{id}")).json();
     assert_eq!(plan["name"], "Ferien");
@@ -184,7 +230,10 @@ fn spec_4_3_patch_affects_only_that_plan() {
     let server = Server::start();
     let a = server.plan_id("A");
     let b = server.plan_id("B");
-    server.patch(&format!("/plans/{a}"), &json!({"name": "A2", "currency_code": "EUR"}));
+    server.patch(
+        &format!("/plans/{a}"),
+        &json!({"name": "A2", "currency_code": "EUR"}),
+    );
     let other = server.get(&format!("/plans/{b}")).json();
     assert_eq!(other["name"], "B");
     assert_eq!(other["currency_code"], "USD");
@@ -229,9 +278,21 @@ fn spec_4_4_deletes_plan() {
     let keep = server.plan_id("Keep");
     let res = server.delete(&format!("/plans/{id}"));
     assert_eq!(res.status, 204, "{}", res.text());
-    assert_eq!(server.get(&format!("/plans/{id}")).status, 404, "GET after delete");
-    assert_eq!(ids(&plans(&server)), vec![keep.as_str()], "list after delete");
-    assert_eq!(server.get(&format!("/plans/{keep}")).status, 200, "other plan after delete");
+    assert_eq!(
+        server.get(&format!("/plans/{id}")).status,
+        404,
+        "GET after delete"
+    );
+    assert_eq!(
+        ids(&plans(&server)),
+        vec![keep.as_str()],
+        "list after delete"
+    );
+    assert_eq!(
+        server.get(&format!("/plans/{keep}")).status,
+        200,
+        "other plan after delete"
+    );
 }
 
 #[test]
@@ -239,10 +300,17 @@ fn spec_4_4_deleted_plan_is_gone_for_every_method() {
     let server = Server::start();
     let id = server.plan_id("Household");
     assert_eq!(server.delete(&format!("/plans/{id}")).status, 204);
-    assert_eq!(server.delete(&format!("/plans/{id}")).status, 404, "second DELETE");
+    assert_eq!(
+        server.delete(&format!("/plans/{id}")).status,
+        404,
+        "second DELETE"
+    );
     let res = server.patch(&format!("/plans/{id}"), &json!({"name": "Back"}));
     assert_eq!(res.status, 404, "PATCH after delete");
-    assert!(plans(&server).is_empty(), "PATCH after delete resurrected the plan");
+    assert!(
+        plans(&server).is_empty(),
+        "PATCH after delete resurrected the plan"
+    );
 }
 
 #[test]

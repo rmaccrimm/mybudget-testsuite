@@ -5,7 +5,10 @@ const MISSING: &str = "/plans/no-such-plan-id";
 fn plans(server: &Server) -> Vec<Value> {
     let res = server.get("/plans");
     assert_eq!(res.status, 200, "GET /plans: {}", res.text());
-    res.json().as_array().expect("GET /plans did not return an array").clone()
+    res.json()
+        .as_array()
+        .expect("GET /plans did not return an array")
+        .clone()
 }
 
 fn assert_status(res: &Response, status: u16, what: &str) {
@@ -15,8 +18,12 @@ fn assert_status(res: &Response, status: u16, what: &str) {
 fn assert_error_body(res: &Response, status: u16, what: &str) {
     assert_status(res, status, what);
     let body = res.json();
-    let error = body.get("error").unwrap_or_else(|| panic!("{what}: no `error` field in {body}"));
-    let error = error.as_str().unwrap_or_else(|| panic!("{what}: `error` is not a string: {body}"));
+    let error = body
+        .get("error")
+        .unwrap_or_else(|| panic!("{what}: no `error` field in {body}"));
+    let error = error
+        .as_str()
+        .unwrap_or_else(|| panic!("{what}: `error` is not a string: {body}"));
     assert!(!error.is_empty(), "{what}: `error` is empty");
 }
 
@@ -26,16 +33,27 @@ fn assert_error_body(res: &Response, status: u16, what: &str) {
 fn spec_3_1_json_responses_have_json_content_type() {
     let server = Server::start();
     let res = server.post("/plans", &json!({"name": "Household"}));
-    assert!(res.is_json_content_type(), "POST /plans: Content-Type {:?}", res.content_type);
+    assert!(
+        res.is_json_content_type(),
+        "POST /plans: Content-Type {:?}",
+        res.content_type
+    );
     let id = res.json()["id"].as_str().unwrap().to_owned();
 
     for (what, res) in [
         ("GET /plans", server.get("/plans")),
         ("GET /plans/{id}", server.get(&format!("/plans/{id}"))),
-        ("PATCH /plans/{id}", server.patch(&format!("/plans/{id}"), &json!({"name": "Home"}))),
+        (
+            "PATCH /plans/{id}",
+            server.patch(&format!("/plans/{id}"), &json!({"name": "Home"})),
+        ),
     ] {
         assert_status(&res, 200, what);
-        assert!(res.is_json_content_type(), "{what}: Content-Type {:?}", res.content_type);
+        assert!(
+            res.is_json_content_type(),
+            "{what}: Content-Type {:?}",
+            res.content_type
+        );
         res.json();
     }
 }
@@ -46,10 +64,17 @@ fn spec_3_1_error_responses_have_json_content_type() {
     for (what, res) in [
         ("GET /no-such-path", server.get("/no-such-path")),
         ("GET missing plan", server.get(MISSING)),
-        ("POST /plans invalid JSON", server.request_raw("POST", "/plans", "{")),
+        (
+            "POST /plans invalid JSON",
+            server.request_raw("POST", "/plans", "{"),
+        ),
         ("PUT /plans", server.request_raw("PUT", "/plans", "{}")),
     ] {
-        assert!(res.is_json_content_type(), "{what}: Content-Type {:?}", res.content_type);
+        assert!(
+            res.is_json_content_type(),
+            "{what}: Content-Type {:?}",
+            res.content_type
+        );
     }
 }
 
@@ -105,9 +130,17 @@ const LONE_SURROGATE_BODIES: [&str; 6] = [
 fn spec_3_1_lone_surrogate_in_post_returns_400() {
     let server = Server::start();
     for body in LONE_SURROGATE_BODIES {
-        assert_status(&server.request_raw("POST", "/plans", body), 400, &format!("POST /plans {body}"));
+        assert_status(
+            &server.request_raw("POST", "/plans", body),
+            400,
+            &format!("POST /plans {body}"),
+        );
     }
-    assert!(plans(&server).is_empty(), "lone-surrogate POSTs created plans: {:?}", plans(&server));
+    assert!(
+        plans(&server).is_empty(),
+        "lone-surrogate POSTs created plans: {:?}",
+        plans(&server)
+    );
 }
 
 #[test]
@@ -133,12 +166,23 @@ fn spec_3_1_lone_surrogate_in_ignored_field_returns_400() {
         r#"{"name": "Home", "\ud800": 1}"#,
         r#"{"name": "Home", "a\udc00b": "x"}"#,
     ] {
-        assert_status(&server.request_raw("POST", "/plans", body), 400, &format!("POST /plans {body}"));
+        assert_status(
+            &server.request_raw("POST", "/plans", body),
+            400,
+            &format!("POST /plans {body}"),
+        );
         let res = server.request_raw("PATCH", &format!("/plans/{id}"), body);
         assert_status(&res, 400, &format!("PATCH /plans/{{id}} {body}"));
     }
-    assert_eq!(plans(&server).len(), 1, "lone-surrogate POSTs created plans");
-    assert_eq!(server.get(&format!("/plans/{id}")).json()["name"], "Household");
+    assert_eq!(
+        plans(&server).len(),
+        1,
+        "lone-surrogate POSTs created plans"
+    );
+    assert_eq!(
+        server.get(&format!("/plans/{id}")).json()["name"],
+        "Household"
+    );
 }
 
 #[test]
@@ -148,7 +192,11 @@ fn spec_3_1_accepts_escaped_surrogate_pair() {
     assert_status(&res, 201, "POST /plans with an escaped surrogate pair");
     assert_eq!(res.json()["name"], "a😀b");
     let id = res.json()["id"].as_str().unwrap().to_owned();
-    let res = server.request_raw("PATCH", &format!("/plans/{id}"), r#"{"name": "💶", "x": "𐀀"}"#);
+    let res = server.request_raw(
+        "PATCH",
+        &format!("/plans/{id}"),
+        r#"{"name": "💶", "x": "𐀀"}"#,
+    );
     assert_status(&res, 200, "PATCH with escaped surrogate pairs");
     assert_eq!(res.json()["name"], "💶");
 }
@@ -159,23 +207,39 @@ fn spec_3_1_accepts_escaped_surrogate_pair() {
 fn spec_3_2_unknown_path_404_has_error() {
     let server = Server::start();
     assert_error_body(&server.get("/no-such-path"), 404, "GET /no-such-path");
-    assert_error_body(&server.get("/plans/x/no-such-thing/y/z"), 404, "deep unknown path");
+    assert_error_body(
+        &server.get("/plans/x/no-such-thing/y/z"),
+        404,
+        "deep unknown path",
+    );
 }
 
 #[test]
 fn spec_3_2_missing_plan_404_has_error() {
     let server = Server::start();
     assert_error_body(&server.get(MISSING), 404, "GET missing plan");
-    assert_error_body(&server.patch(MISSING, &json!({"name": "x"})), 404, "PATCH missing plan");
+    assert_error_body(
+        &server.patch(MISSING, &json!({"name": "x"})),
+        404,
+        "PATCH missing plan",
+    );
     assert_error_body(&server.delete(MISSING), 404, "DELETE missing plan");
 }
 
 #[test]
 fn spec_3_2_bad_request_400_has_error() {
     let server = Server::start();
-    assert_error_body(&server.request_raw("POST", "/plans", "not json"), 400, "invalid JSON");
+    assert_error_body(
+        &server.request_raw("POST", "/plans", "not json"),
+        400,
+        "invalid JSON",
+    );
     assert_error_body(&server.post("/plans", &json!({})), 400, "missing name");
-    assert_error_body(&server.post("/plans", &json!({"name": 7})), 400, "name wrong type");
+    assert_error_body(
+        &server.post("/plans", &json!({"name": 7})),
+        400,
+        "name wrong type",
+    );
     let id = server.plan_id("Household");
     assert_error_body(
         &server.patch(&format!("/plans/{id}"), &json!({"currency_code": "usd"})),
@@ -188,9 +252,17 @@ fn spec_3_2_bad_request_400_has_error() {
 fn spec_3_2_method_not_allowed_405_has_error() {
     let server = Server::start();
     let id = server.plan_id("Household");
-    assert_error_body(&server.request_raw("PUT", "/plans", "{}"), 405, "PUT /plans");
+    assert_error_body(
+        &server.request_raw("PUT", "/plans", "{}"),
+        405,
+        "PUT /plans",
+    );
     assert_error_body(&server.delete("/plans"), 405, "DELETE /plans");
-    assert_error_body(&server.post(&format!("/plans/{id}"), &json!({})), 405, "POST /plans/{id}");
+    assert_error_body(
+        &server.post(&format!("/plans/{id}"), &json!({})),
+        405,
+        "POST /plans/{id}",
+    );
     assert_error_body(&server.post("/health", &json!({})), 405, "POST /health");
 }
 
@@ -212,7 +284,11 @@ fn spec_3_3_delete_returns_204_with_no_body() {
     let id = server.plan_id("Household");
     let res = server.delete(&format!("/plans/{id}"));
     assert_status(&res, 204, "DELETE /plans/{id}");
-    assert!(res.body.is_empty(), "DELETE returned a body: {:?}", res.text());
+    assert!(
+        res.body.is_empty(),
+        "DELETE returned a body: {:?}",
+        res.text()
+    );
 }
 
 #[test]
@@ -231,8 +307,19 @@ fn spec_3_3_get_and_patch_return_200() {
 #[test]
 fn spec_3_4_invalid_json_returns_400() {
     let server = Server::start();
-    for body in ["{", "{\"name\": }", "{'name': 'x'}", "{\"name\": \"x\"} trailing", "{\"name\": \"x\",}", "nope"] {
-        assert_status(&server.request_raw("POST", "/plans", body), 400, &format!("POST /plans {body:?}"));
+    for body in [
+        "{",
+        "{\"name\": }",
+        "{'name': 'x'}",
+        "{\"name\": \"x\"} trailing",
+        "{\"name\": \"x\",}",
+        "nope",
+    ] {
+        assert_status(
+            &server.request_raw("POST", "/plans", body),
+            400,
+            &format!("POST /plans {body:?}"),
+        );
     }
     let id = server.plan_id("Household");
     let res = server.request_raw("PATCH", &format!("/plans/{id}"), "{\"name\": ");
@@ -243,8 +330,19 @@ fn spec_3_4_invalid_json_returns_400() {
 fn spec_3_4_non_object_json_returns_400() {
     let server = Server::start();
     let id = server.plan_id("Household");
-    for body in ["[]", "[{\"name\": \"x\"}]", "\"Household\"", "42", "true", "null"] {
-        assert_status(&server.request_raw("POST", "/plans", body), 400, &format!("POST /plans {body}"));
+    for body in [
+        "[]",
+        "[{\"name\": \"x\"}]",
+        "\"Household\"",
+        "42",
+        "true",
+        "null",
+    ] {
+        assert_status(
+            &server.request_raw("POST", "/plans", body),
+            400,
+            &format!("POST /plans {body}"),
+        );
         let res = server.request_raw("PATCH", &format!("/plans/{id}"), body);
         assert_status(&res, 400, &format!("PATCH /plans/{{id}} {body}"));
     }
@@ -254,7 +352,11 @@ fn spec_3_4_non_object_json_returns_400() {
 fn spec_3_4_missing_required_field_returns_400() {
     let server = Server::start();
     assert_status(&server.post("/plans", &json!({})), 400, "POST /plans {}");
-    assert_status(&server.post("/plans", &json!({"currency_code": "EUR"})), 400, "POST /plans without name");
+    assert_status(
+        &server.post("/plans", &json!({"currency_code": "EUR"})),
+        400,
+        "POST /plans without name",
+    );
 }
 
 #[test]
@@ -269,8 +371,16 @@ fn spec_3_4_wrong_json_type_returns_400() {
         json!({"name": "Household", "currency_code": 840}),
         json!({"name": "Household", "currency_code": ["USD"]}),
     ] {
-        assert_status(&server.post("/plans", &body), 400, &format!("POST /plans {body}"));
-        assert_status(&server.patch(&format!("/plans/{id}"), &body), 400, &format!("PATCH {body}"));
+        assert_status(
+            &server.post("/plans", &body),
+            400,
+            &format!("POST /plans {body}"),
+        );
+        assert_status(
+            &server.patch(&format!("/plans/{id}"), &body),
+            400,
+            &format!("PATCH {body}"),
+        );
     }
 }
 
@@ -278,7 +388,11 @@ fn spec_3_4_wrong_json_type_returns_400() {
 fn spec_3_4_path_naming_nothing_returns_404() {
     let server = Server::start();
     assert_status(&server.get(MISSING), 404, "GET missing plan");
-    assert_status(&server.patch(MISSING, &json!({"name": "x"})), 404, "PATCH missing plan");
+    assert_status(
+        &server.patch(MISSING, &json!({"name": "x"})),
+        404,
+        "PATCH missing plan",
+    );
     assert_status(&server.delete(MISSING), 404, "DELETE missing plan");
 }
 
@@ -313,16 +427,36 @@ fn spec_3_4_method_not_allowed_wins_over_not_found() {
 #[test]
 fn spec_3_4_method_not_allowed_wins_over_bad_request() {
     let server = Server::start();
-    assert_status(&server.request_raw("PUT", "/plans", "not json"), 405, "PUT /plans invalid JSON");
-    assert_status(&server.request_raw("PATCH", "/plans", "[]"), 405, "PATCH /plans non-object");
+    assert_status(
+        &server.request_raw("PUT", "/plans", "not json"),
+        405,
+        "PUT /plans invalid JSON",
+    );
+    assert_status(
+        &server.request_raw("PATCH", "/plans", "[]"),
+        405,
+        "PATCH /plans non-object",
+    );
 }
 
 #[test]
 fn spec_3_4_not_found_wins_over_bad_request() {
     let server = Server::start();
-    assert_status(&server.request_raw("PATCH", MISSING, "not json"), 404, "PATCH missing plan, invalid JSON");
-    assert_status(&server.patch(MISSING, &json!({"name": 5})), 404, "PATCH missing plan, bad name");
-    assert_status(&server.patch(MISSING, &json!({"currency_code": "x"})), 404, "PATCH missing plan, bad currency");
+    assert_status(
+        &server.request_raw("PATCH", MISSING, "not json"),
+        404,
+        "PATCH missing plan, invalid JSON",
+    );
+    assert_status(
+        &server.patch(MISSING, &json!({"name": 5})),
+        404,
+        "PATCH missing plan, bad name",
+    );
+    assert_status(
+        &server.patch(MISSING, &json!({"currency_code": "x"})),
+        404,
+        "PATCH missing plan, bad currency",
+    );
 }
 
 // ---- 3.5 ----
@@ -333,7 +467,9 @@ fn spec_3_5_ids_are_unique_strings() {
     let mut ids = std::collections::HashSet::new();
     for i in 0..20 {
         let plan = server.create_plan(&json!({"name": format!("Plan {i}")}));
-        let id = plan["id"].as_str().unwrap_or_else(|| panic!("id is not a string: {plan}"));
+        let id = plan["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("id is not a string: {plan}"));
         assert!(ids.insert(id.to_owned()), "id {id} was returned twice");
     }
 }
@@ -343,9 +479,12 @@ fn spec_3_5_ids_use_only_path_safe_ascii_and_work_in_paths() {
     let server = Server::start();
     for name in ["Household", "Ünïcödé / name?#%", " spaced "] {
         let plan = server.create_plan(&json!({"name": name}));
-        let id = plan["id"].as_str().unwrap_or_else(|| panic!("id is not a string: {plan}"));
+        let id = plan["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("id is not a string: {plan}"));
         assert!(
-            id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+            id.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
             "id {id:?} has characters other than ASCII letters, digits, - and _"
         );
         let res = server.get(&format!("/plans/{id}"));
@@ -356,7 +495,8 @@ fn spec_3_5_ids_use_only_path_safe_ascii_and_work_in_paths() {
     for plan in listed.as_array().unwrap() {
         let id = plan["id"].as_str().unwrap();
         assert!(
-            id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+            id.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
             "listed id {id:?} has characters other than ASCII letters, digits, - and _"
         );
     }
@@ -390,13 +530,19 @@ fn spec_3_5_ignores_client_supplied_id() {
 #[test]
 fn spec_3_6_ignores_undefined_request_fields() {
     let server = Server::start();
-    let res = server.post("/plans", &json!({"name": "Household", "colour": "blue", "budget": {"x": [1]}}));
+    let res = server.post(
+        "/plans",
+        &json!({"name": "Household", "colour": "blue", "budget": {"x": [1]}}),
+    );
     assert_status(&res, 201, "POST /plans with extra fields");
     let plan = res.json();
     assert_eq!(plan["name"], "Household");
     assert_eq!(plan["currency_code"], "USD");
     let id = plan["id"].as_str().unwrap();
-    let res = server.patch(&format!("/plans/{id}"), &json!({"name": "Home", "colour": null}));
+    let res = server.patch(
+        &format!("/plans/{id}"),
+        &json!({"name": "Home", "colour": null}),
+    );
     assert_status(&res, 200, "PATCH with extra fields");
     assert_eq!(res.json()["name"], "Home");
 }
@@ -421,12 +567,22 @@ fn spec_3_6_plan_response_has_every_example_field() {
     let server = Server::start();
     let plan = server.create_plan(&json!({"name": "Household"}));
     let id = plan["id"].as_str().unwrap().to_owned();
-    let patched = server.patch(&format!("/plans/{id}"), &json!({"currency_code": "EUR"})).json();
+    let patched = server
+        .patch(&format!("/plans/{id}"), &json!({"currency_code": "EUR"}))
+        .json();
     let got = server.get(&format!("/plans/{id}")).json();
     let listed = plans(&server)[0].clone();
-    for (what, obj) in [("POST", plan), ("PATCH", patched), ("GET", got), ("list", listed)] {
+    for (what, obj) in [
+        ("POST", plan),
+        ("PATCH", patched),
+        ("GET", got),
+        ("list", listed),
+    ] {
         for field in ["id", "name", "currency_code"] {
-            assert!(obj.get(field).is_some(), "{what} response lacks `{field}`: {obj}");
+            assert!(
+                obj.get(field).is_some(),
+                "{what} response lacks `{field}`: {obj}"
+            );
         }
     }
 }
@@ -436,7 +592,12 @@ fn spec_3_6_plan_response_has_every_example_field() {
 #[test]
 fn spec_3_9_accepts_names_of_1_and_100_characters() {
     let server = Server::start();
-    for name in ["a".to_owned(), "a".repeat(100), "€".repeat(100), "😀".repeat(100)] {
+    for name in [
+        "a".to_owned(),
+        "a".repeat(100),
+        "€".repeat(100),
+        "😀".repeat(100),
+    ] {
         let plan = server.create_plan(&json!({"name": name}));
         assert_eq!(plan["name"], name.as_str());
     }
@@ -447,8 +608,16 @@ fn spec_3_9_rejects_names_over_100_characters() {
     let server = Server::start();
     let id = server.plan_id("Household");
     for name in ["a".repeat(101), "😀".repeat(101), "x".repeat(1000)] {
-        assert_status(&server.post("/plans", &json!({"name": name})), 400, "POST long name");
-        assert_status(&server.patch(&format!("/plans/{id}"), &json!({"name": name})), 400, "PATCH long name");
+        assert_status(
+            &server.post("/plans", &json!({"name": name})),
+            400,
+            "POST long name",
+        );
+        assert_status(
+            &server.patch(&format!("/plans/{id}"), &json!({"name": name})),
+            400,
+            "PATCH long name",
+        );
     }
 }
 
@@ -458,25 +627,55 @@ fn spec_3_9_counts_scalar_values_not_graphemes() {
     // "e" + COMBINING ACUTE ACCENT is one grapheme but two scalar values.
     let ok = "e\u{301}".repeat(50);
     let plan = server.create_plan(&json!({"name": ok}));
-    assert_eq!(plan["name"], ok.as_str(), "name was not stored exactly (normalised?)");
+    assert_eq!(
+        plan["name"],
+        ok.as_str(),
+        "name was not stored exactly (normalised?)"
+    );
     let too_long = "e\u{301}".repeat(51);
-    assert_status(&server.post("/plans", &json!({"name": too_long})), 400, "102 scalar values");
+    assert_status(
+        &server.post("/plans", &json!({"name": too_long})),
+        400,
+        "102 scalar values",
+    );
 }
 
 #[test]
 fn spec_3_9_rejects_empty_name() {
     let server = Server::start();
     let id = server.plan_id("Household");
-    assert_status(&server.post("/plans", &json!({"name": ""})), 400, "POST empty name");
-    assert_status(&server.patch(&format!("/plans/{id}"), &json!({"name": ""})), 400, "PATCH empty name");
+    assert_status(
+        &server.post("/plans", &json!({"name": ""})),
+        400,
+        "POST empty name",
+    );
+    assert_status(
+        &server.patch(&format!("/plans/{id}"), &json!({"name": ""})),
+        400,
+        "PATCH empty name",
+    );
 }
 
 #[test]
 fn spec_3_9_rejects_whitespace_only_names() {
     let server = Server::start();
     let id = server.plan_id("Household");
-    for name in [" ", "   ", "\t", "\n\r", "\u{a0}", "\u{3000}", "\u{2028}", "\u{85}", " \u{2003}\u{202f} "] {
-        assert_status(&server.post("/plans", &json!({"name": name})), 400, &format!("POST name {name:?}"));
+    for name in [
+        " ",
+        "   ",
+        "\t",
+        "\n\r",
+        "\u{a0}",
+        "\u{3000}",
+        "\u{2028}",
+        "\u{85}",
+        " \u{2003}\u{202f} ",
+    ] {
+        assert_status(
+            &server.post("/plans", &json!({"name": name})),
+            400,
+            &format!("POST name {name:?}"),
+        );
         let res = server.patch(&format!("/plans/{id}"), &json!({"name": name}));
         assert_status(&res, 400, &format!("PATCH name {name:?}"));
     }
@@ -495,11 +694,21 @@ fn spec_3_9_accepts_non_white_space_invisible_characters() {
 #[test]
 fn spec_3_9_stores_names_exactly_as_given() {
     let server = Server::start();
-    for name in ["  Household  ", "a\tb\nc", "Cafe\u{301}", "Café", "<b>&amp;</b> \"quoted\" \\ /"] {
+    for name in [
+        "  Household  ",
+        "a\tb\nc",
+        "Cafe\u{301}",
+        "Café",
+        "<b>&amp;</b> \"quoted\" \\ /",
+    ] {
         let plan = server.create_plan(&json!({"name": name}));
         assert_eq!(plan["name"], name, "POST response");
         let id = plan["id"].as_str().unwrap();
-        assert_eq!(server.get(&format!("/plans/{id}")).json()["name"], name, "GET");
+        assert_eq!(
+            server.get(&format!("/plans/{id}")).json()["name"],
+            name,
+            "GET"
+        );
     }
     let id = server.plan_id("Household");
     let res = server.patch(&format!("/plans/{id}"), &json!({"name": " Home "}));
@@ -525,11 +734,18 @@ fn spec_3_9_plans_may_share_a_name() {
 fn spec_3_10_null_for_non_nullable_field_returns_400() {
     let server = Server::start();
     let id = server.plan_id("Household");
-    for body in [json!({"name": null}), json!({"name": "Household", "currency_code": null})] {
+    for body in [
+        json!({"name": null}),
+        json!({"name": "Household", "currency_code": null}),
+    ] {
         assert_status(&server.post("/plans", &body), 400, &format!("POST {body}"));
     }
     for body in [json!({"name": null}), json!({"currency_code": null})] {
-        assert_status(&server.patch(&format!("/plans/{id}"), &body), 400, &format!("PATCH {body}"));
+        assert_status(
+            &server.patch(&format!("/plans/{id}"), &body),
+            400,
+            &format!("PATCH {body}"),
+        );
     }
     let plan = server.get(&format!("/plans/{id}")).json();
     assert_eq!(plan["name"], "Household");
@@ -586,7 +802,11 @@ fn spec_3_11_failed_post_creates_nothing() {
     ] {
         assert_status(&server.post("/plans", &body), 400, &format!("POST {body}"));
     }
-    assert!(plans(&server).is_empty(), "failed POSTs created plans: {:?}", plans(&server));
+    assert!(
+        plans(&server).is_empty(),
+        "failed POSTs created plans: {:?}",
+        plans(&server)
+    );
 }
 
 #[test]
@@ -598,7 +818,11 @@ fn spec_3_11_failed_patch_changes_nothing() {
         json!({"currency_code": "EUR", "name": ""}),
         json!({"currency_code": "EUR", "name": null}),
     ] {
-        assert_status(&server.patch(&format!("/plans/{id}"), &body), 400, &format!("PATCH {body}"));
+        assert_status(
+            &server.patch(&format!("/plans/{id}"), &body),
+            400,
+            &format!("PATCH {body}"),
+        );
         let got = server.get(&format!("/plans/{id}")).json();
         assert_eq!(got["name"], "Household", "after PATCH {body}");
         assert_eq!(got["currency_code"], "USD", "after PATCH {body}");
@@ -618,11 +842,18 @@ fn spec_3_11_concurrent_creates_all_succeed() {
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
     let unique: std::collections::HashSet<_> = ids.iter().collect();
-    assert_eq!(unique.len(), ids.len(), "concurrent creates returned duplicate ids");
+    assert_eq!(
+        unique.len(),
+        ids.len(),
+        "concurrent creates returned duplicate ids"
+    );
     let listed = plans(&server);
     assert_eq!(listed.len(), 32);
     for id in &ids {
-        assert!(listed.iter().any(|p| p["id"] == id.as_str()), "plan {id} missing from list");
+        assert!(
+            listed.iter().any(|p| p["id"] == id.as_str()),
+            "plan {id} missing from list"
+        );
     }
 }
 
@@ -639,8 +870,16 @@ fn spec_3_11_concurrent_deletes_succeed_once() {
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    assert_eq!(statuses.iter().filter(|&&s| s == 204).count(), 1, "statuses {statuses:?}");
-    assert_eq!(statuses.iter().filter(|&&s| s == 404).count(), 15, "statuses {statuses:?}");
+    assert_eq!(
+        statuses.iter().filter(|&&s| s == 204).count(),
+        1,
+        "statuses {statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|&&s| s == 404).count(),
+        15,
+        "statuses {statuses:?}"
+    );
 }
 
 // ---- 3.12 ----
@@ -690,7 +929,12 @@ fn spec_3_1_accepts_escaped_non_surrogate_characters() {
 const MIB: usize = 1024 * 1024;
 
 fn assert_status_in(res: &Response, allowed: &[u16], what: &str) {
-    assert!(allowed.contains(&res.status), "{what}: status {} not in {allowed:?}, body {:?}", res.status, res.text());
+    assert!(
+        allowed.contains(&res.status),
+        "{what}: status {} not in {allowed:?}, body {:?}",
+        res.status,
+        res.text()
+    );
 }
 
 /// `{"name": "<name>", "pad": "xxx…"}` padded to exactly `len` bytes.
@@ -740,7 +984,11 @@ fn spec_3_13_oversized_body_is_accepted_or_refused_with_413() {
     let id = server.plan_id("Household");
     for len in [MIB + 1, 4 * MIB] {
         let res = server.request_raw("POST", "/plans", &padded_body("Home", len));
-        assert_status_in(&res, &[201, 413], &format!("POST /plans with a {len}-byte body"));
+        assert_status_in(
+            &res,
+            &[201, 413],
+            &format!("POST /plans with a {len}-byte body"),
+        );
         let res = server.request_raw("PATCH", &format!("/plans/{id}"), &padded_body("Home", len));
         assert_status_in(&res, &[200, 413], &format!("PATCH with a {len}-byte body"));
     }
@@ -789,14 +1037,26 @@ fn spec_3_13_deeper_nesting_is_accepted_or_refused_with_400() {
     for depth in [65, 1000, 100_000] {
         let body = format!(r#"{{"name": "Home", "x": {}}}"#, nested(depth));
         let res = server.request_raw("POST", "/plans", &body);
-        assert_status_in(&res, &[201, 400], &format!("POST /plans nested {depth} deep"));
+        assert_status_in(
+            &res,
+            &[201, 400],
+            &format!("POST /plans nested {depth} deep"),
+        );
         let res = server.request_raw("PATCH", &format!("/plans/{id}"), &body);
         assert_status_in(&res, &[200, 400], &format!("PATCH nested {depth} deep"));
         let unclosed = format!(r#"{{"name": "Home", "x": {}"#, "[".repeat(depth));
         let res = server.request_raw("POST", "/plans", &unclosed);
-        assert_status(&res, 400, &format!("POST /plans with {depth} unclosed arrays"));
+        assert_status(
+            &res,
+            400,
+            &format!("POST /plans with {depth} unclosed arrays"),
+        );
     }
-    assert_status(&server.get(&format!("/plans/{id}")), 200, "server still answers after deep bodies");
+    assert_status(
+        &server.get(&format!("/plans/{id}")),
+        200,
+        "server still answers after deep bodies",
+    );
 }
 
 #[test]
@@ -834,7 +1094,13 @@ fn spec_3_13_too_large_number_is_accepted_or_refused_with_400() {
     let server = Server::start();
     let id = server.plan_id("Household");
     let digits_400 = format!("1{}", "0".repeat(399));
-    for value in ["1e400", "-1E+999", "[0.1e99999]", "{\"a\": 2e309}", digits_400.as_str()] {
+    for value in [
+        "1e400",
+        "-1E+999",
+        "[0.1e99999]",
+        "{\"a\": 2e309}",
+        digits_400.as_str(),
+    ] {
         let body = format!(r#"{{"name": "Home", "x": {value}}}"#);
         let res = server.request_raw("POST", "/plans", &body);
         assert_status_in(&res, &[201, 400], &format!("POST /plans {body}"));
@@ -860,8 +1126,16 @@ fn spec_3_13_accepts_any_json_value_in_ignored_field() {
         json!(big),
     ] {
         let body = json!({"name": "Home", "extra": value});
-        assert_status(&server.post("/plans", &body), 201, "POST /plans with an ignored field");
-        assert_status(&server.patch(&format!("/plans/{id}"), &body), 200, "PATCH with an ignored field");
+        assert_status(
+            &server.post("/plans", &body),
+            201,
+            "POST /plans with an ignored field",
+        );
+        assert_status(
+            &server.patch(&format!("/plans/{id}"), &body),
+            200,
+            "PATCH with an ignored field",
+        );
     }
 }
 
@@ -872,7 +1146,10 @@ fn spec_3_2_payload_too_large_413_has_error() {
     let server = Server::start();
     let id = server.plan_id("Household");
     let body = padded_body("Home", 4 * MIB);
-    for (method, path) in [("POST", "/plans".to_owned()), ("PATCH", format!("/plans/{id}"))] {
+    for (method, path) in [
+        ("POST", "/plans".to_owned()),
+        ("PATCH", format!("/plans/{id}")),
+    ] {
         let res = server.request_raw(method, &path, &body);
         if res.status == 413 {
             assert_error_body(&res, 413, &format!("{method} {path} with a 4 MiB body"));
@@ -885,7 +1162,11 @@ fn spec_3_1_payload_too_large_413_has_json_content_type() {
     let server = Server::start();
     let res = server.request_raw("POST", "/plans", &padded_body("Home", 4 * MIB));
     if res.status == 413 {
-        assert!(res.is_json_content_type(), "413: Content-Type {:?}", res.content_type);
+        assert!(
+            res.is_json_content_type(),
+            "413: Content-Type {:?}",
+            res.content_type
+        );
     }
 }
 
@@ -900,12 +1181,21 @@ fn spec_3_11_refused_oversized_or_deep_body_changes_nothing() {
         let before = plans(&server).len();
         let res = server.request_raw("POST", "/plans", body);
         if res.status != 201 {
-            assert_eq!(plans(&server).len(), before, "refused POST ({}) created a plan", res.status);
+            assert_eq!(
+                plans(&server).len(),
+                before,
+                "refused POST ({}) created a plan",
+                res.status
+            );
         }
         let res = server.request_raw("PATCH", &format!("/plans/{id}"), body);
         if res.status != 200 {
             let got = server.get(&format!("/plans/{id}")).json();
-            assert_eq!(got["name"], "Household", "refused PATCH ({}) changed the plan", res.status);
+            assert_eq!(
+                got["name"], "Household",
+                "refused PATCH ({}) changed the plan",
+                res.status
+            );
         }
     }
 }

@@ -3,12 +3,15 @@
 use std::collections::HashSet;
 
 use mybudget_testsuite::{
-    Budget, Server, TRANSACTION_FIELDS, Value, assert_error, assert_fields, assert_matches, assert_status, id_of,
-    ids_of, json, merged, spec_fields, str_field, with,
+    Budget, Server, TRANSACTION_FIELDS, Value, assert_error, assert_fields, assert_matches,
+    assert_status, id_of, ids_of, json, merged, spec_fields, str_field, with,
 };
 
 fn is_path_safe(id: &str) -> bool {
-    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// A transfer from Checking to Savings; returns (out, in).
@@ -55,9 +58,15 @@ fn spec_3_1_transaction_responses_have_json_content_type() {
     let id = id_of(&res.json());
     for (what, res) in [
         ("GET list", server.get(&b.path("/transactions"))),
-        ("GET filtered list", server.get(&b.path("/transactions?approved=true"))),
+        (
+            "GET filtered list",
+            server.get(&b.path("/transactions?approved=true")),
+        ),
         ("GET one", server.get_transaction(&b.plan, &id)),
-        ("PATCH", server.patch_transaction(&b.plan, &id, &json!({"memo": "x"}))),
+        (
+            "PATCH",
+            server.patch_transaction(&b.plan, &id, &json!({"memo": "x"})),
+        ),
         ("400", server.post_transaction(&b.plan, &json!({}))),
         ("404", server.get_transaction(&b.plan, "nope")),
     ] {
@@ -71,7 +80,16 @@ fn spec_3_1_transaction_bodies_must_be_json_objects() {
     let b = Budget::new(&server);
     let id = id_of(&server.create_transaction(&b.plan, &b.spend(-100)));
     let before = server.plan_snapshot(&b.plan);
-    for body in ["", "not json", "[]", "null", "5", "\"x\"", "{", r#"{"memo": "a\ud800b"}"#] {
+    for body in [
+        "",
+        "not json",
+        "[]",
+        "null",
+        "5",
+        "\"x\"",
+        "{",
+        r#"{"memo": "a\ud800b"}"#,
+    ] {
         let res = server.request_raw("POST", &b.path("/transactions"), body);
         assert_error(&res, 400, &format!("POST {body:?}"));
         let res = server.request_raw("PATCH", &b.txn_path(&id), body);
@@ -87,9 +105,18 @@ fn spec_3_2_head_on_transactions_has_no_body() {
     let server = Server::start();
     let b = Budget::new(&server);
     let id = id_of(&server.create_transaction(&b.plan, &b.spend(-100)));
-    for path in [b.path("/transactions"), b.txn_path(&id), b.path("/transactions?account_id=x"), b.txn_path("nope")] {
+    for path in [
+        b.path("/transactions"),
+        b.txn_path(&id),
+        b.path("/transactions?account_id=x"),
+        b.txn_path("nope"),
+    ] {
         let res = server.head(&path);
-        assert!(res.body.is_empty(), "HEAD {path} has a body: {:?}", res.text());
+        assert!(
+            res.body.is_empty(),
+            "HEAD {path} has a body: {:?}",
+            res.text()
+        );
     }
 }
 
@@ -145,20 +172,52 @@ fn spec_3_4_head_works_on_transactions() {
     assert_status(&server.head(&b.path("/transactions")), 200, "HEAD list");
     assert_status(&server.head(&b.txn_path(&id)), 200, "HEAD one");
     assert_status(&server.head(&b.txn_path("nope")), 404, "HEAD missing");
-    assert_status(&server.head("/plans/nope/transactions"), 404, "HEAD missing plan");
-    assert_status(&server.head(&b.path("/transactions?approved=maybe")), 400, "HEAD bad query");
+    assert_status(
+        &server.head("/plans/nope/transactions"),
+        404,
+        "HEAD missing plan",
+    );
+    assert_status(
+        &server.head(&b.path("/transactions?approved=maybe")),
+        400,
+        "HEAD bad query",
+    );
 }
 
 #[test]
 fn spec_3_4_not_found_wins_over_bad_request_for_transactions() {
     let server = Server::start();
     let b = Budget::new(&server);
-    assert_error(&server.request_raw("POST", "/plans/nope/transactions", "not json"), 404, "POST missing plan, bad JSON");
-    assert_error(&server.post("/plans/nope/transactions", &json!({"amount": 1.5})), 404, "POST missing plan, bad amount");
-    assert_error(&server.request_raw("PATCH", &b.txn_path("nope"), "not json"), 404, "PATCH missing, bad JSON");
-    assert_error(&server.patch_transaction(&b.plan, "nope", &json!({"account_id": "x"})), 404, "PATCH missing, bad field");
-    assert_error(&server.get("/plans/nope/transactions?since_date=bad"), 404, "GET missing plan, bad query");
-    assert_error(&server.get(&b.txn_path("nope")), 404, "GET missing transaction");
+    assert_error(
+        &server.request_raw("POST", "/plans/nope/transactions", "not json"),
+        404,
+        "POST missing plan, bad JSON",
+    );
+    assert_error(
+        &server.post("/plans/nope/transactions", &json!({"amount": 1.5})),
+        404,
+        "POST missing plan, bad amount",
+    );
+    assert_error(
+        &server.request_raw("PATCH", &b.txn_path("nope"), "not json"),
+        404,
+        "PATCH missing, bad JSON",
+    );
+    assert_error(
+        &server.patch_transaction(&b.plan, "nope", &json!({"account_id": "x"})),
+        404,
+        "PATCH missing, bad field",
+    );
+    assert_error(
+        &server.get("/plans/nope/transactions?since_date=bad"),
+        404,
+        "GET missing plan, bad query",
+    );
+    assert_error(
+        &server.get(&b.txn_path("nope")),
+        404,
+        "GET missing transaction",
+    );
 }
 
 #[test]
@@ -166,7 +225,11 @@ fn spec_3_4_bad_request_wins_over_conflict_for_transfer_payees() {
     let server = Server::start();
     let b = Budget::new(&server);
     transfer(&server, &b);
-    assert_error(&server.delete(&b.path(&format!("/payees/{}", b.savings.payee))), 400, "DELETE used transfer payee");
+    assert_error(
+        &server.delete(&b.path(&format!("/payees/{}", b.savings.payee))),
+        400,
+        "DELETE used transfer payee",
+    );
 }
 
 // ---- 3.5 ----
@@ -220,9 +283,15 @@ fn spec_3_5_transaction_ids_are_not_reused() {
     }
     let txn = id_of(&server.create_transaction(&b.plan, &b.spend(-1)));
     server.patch_transaction_ok(&b.plan, &txn, &json!({"payee_id": b.savings.payee}));
-    let first = str_field(&server.transaction(&b.plan, &txn), "transfer_transaction_id");
+    let first = str_field(
+        &server.transaction(&b.plan, &txn),
+        "transfer_transaction_id",
+    );
     server.patch_transaction_ok(&b.plan, &txn, &json!({"payee_id": b.wallet.payee}));
-    let second = str_field(&server.transaction(&b.plan, &txn), "transfer_transaction_id");
+    let second = str_field(
+        &server.transaction(&b.plan, &txn),
+        "transfer_transaction_id",
+    );
     assert!(seen.insert(first.clone()), "id {first} was reused");
     assert!(seen.insert(second.clone()), "id {second} was reused");
 }
@@ -233,7 +302,11 @@ fn spec_3_5_ignores_client_supplied_transaction_id() {
     let b = Budget::new(&server);
     let txn = server.create_transaction(&b.plan, &with(&b.spend(-1), "id", Some(json!("my-id"))));
     assert_ne!(id_of(&txn), "my-id");
-    assert_error(&server.get_transaction(&b.plan, "my-id"), 404, "GET client-supplied id");
+    assert_error(
+        &server.get_transaction(&b.plan, "my-id"),
+        404,
+        "GET client-supplied id",
+    );
     let got = server.patch_transaction_ok(&b.plan, &id_of(&txn), &json!({"id": "other-id"}));
     assert_eq!(got["id"], txn["id"]);
 }
@@ -271,7 +344,11 @@ fn spec_3_6_transaction_post_ignores_undefined_fields() {
     let extra = json!({"transfer_account_id": b.savings.id, "transfer_transaction_id": "x", "plan_id": "x",
                        "deleted": true, "import_id": "abc", "payee": {"name": "x"}, "name": 5});
     let txn = server.create_transaction(&b.plan, &merged(&b.spend(-100), &extra));
-    assert_matches(&txn, &json!({"transfer_account_id": null, "transfer_transaction_id": null, "payee_id": null}), "POST");
+    assert_matches(
+        &txn,
+        &json!({"transfer_account_id": null, "transfer_transaction_id": null, "payee_id": null}),
+        "POST",
+    );
     assert_eq!(server.transactions(&b.plan).len(), 1);
 }
 
@@ -285,7 +362,11 @@ fn spec_3_6_transaction_patch_ignores_undefined_fields() {
         &id_of(&txn),
         &json!({"transfer_account_id": b.savings.id, "transfer_transaction_id": "x", "memo": "m"}),
     );
-    assert_matches(&got, &json!({"transfer_account_id": null, "memo": "m"}), "PATCH");
+    assert_matches(
+        &got,
+        &json!({"transfer_account_id": null, "memo": "m"}),
+        "PATCH",
+    );
     assert_eq!(server.transactions(&b.plan).len(), 1);
 }
 
@@ -311,7 +392,14 @@ fn spec_3_6_transaction_list_ignores_undefined_query_parameters() {
     server.create_transaction(&b.plan, &b.spend(-1));
     server.create_transaction(&b.plan, &b.spend(-2));
     let all = server.transactions(&b.plan);
-    for query in ["foo=bar", "type=uncategorized", "last_knowledge_of_server=5", "date=bad", "account=nope", "cleared=x"] {
+    for query in [
+        "foo=bar",
+        "type=uncategorized",
+        "last_knowledge_of_server=5",
+        "date=bad",
+        "account=nope",
+        "cleared=x",
+    ] {
         assert_eq!(server.transactions_where(&b.plan, query), all, "?{query}");
     }
 }
@@ -326,15 +414,41 @@ fn spec_3_7_transaction_amounts_must_be_integers_in_range() {
     let before = server.plan_snapshot(&b.plan);
     let account = &b.checking.id;
     let category = &b.groceries;
-    for amount in ["1.0", "1.5", "1e3", "1E3", "-0.0", "1000000000001", "-1000000000001", "\"5\"", "true", "[1]", "{}"] {
-        let body = format!(r#"{{"account_id": "{account}", "date": "2026-10-04", "amount": {amount}, "category_id": "{category}"}}"#);
-        assert_error(&server.request_raw("POST", &b.path("/transactions"), &body), 400, &format!("POST amount {amount}"));
+    for amount in [
+        "1.0",
+        "1.5",
+        "1e3",
+        "1E3",
+        "-0.0",
+        "1000000000001",
+        "-1000000000001",
+        "\"5\"",
+        "true",
+        "[1]",
+        "{}",
+    ] {
+        let body = format!(
+            r#"{{"account_id": "{account}", "date": "2026-10-04", "amount": {amount}, "category_id": "{category}"}}"#
+        );
+        assert_error(
+            &server.request_raw("POST", &b.path("/transactions"), &body),
+            400,
+            &format!("POST amount {amount}"),
+        );
         let body = format!(r#"{{"amount": {amount}}}"#);
-        assert_error(&server.request_raw("PATCH", &b.txn_path(&id), &body), 400, &format!("PATCH amount {amount}"));
+        assert_error(
+            &server.request_raw("PATCH", &b.txn_path(&id), &body),
+            400,
+            &format!("PATCH amount {amount}"),
+        );
         let body = format!(
             r#"{{"account_id": "{account}", "date": "2026-10-04", "amount": 1, "subtransactions": [{{"amount": {amount}, "category_id": "{category}"}}]}}"#
         );
-        assert_error(&server.request_raw("POST", &b.path("/transactions"), &body), 400, &format!("POST sub amount {amount}"));
+        assert_error(
+            &server.request_raw("POST", &b.path("/transactions"), &body),
+            400,
+            &format!("POST sub amount {amount}"),
+        );
     }
     assert_eq!(server.plan_snapshot(&b.plan), before);
 }
@@ -357,7 +471,9 @@ fn spec_3_7_negative_zero_transaction_amount_means_zero() {
     let b = Budget::new(&server);
     let account = &b.checking.id;
     let category = &b.groceries;
-    let body = format!(r#"{{"account_id": "{account}", "date": "2026-10-04", "amount": -0, "category_id": "{category}"}}"#);
+    let body = format!(
+        r#"{{"account_id": "{account}", "date": "2026-10-04", "amount": -0, "category_id": "{category}"}}"#
+    );
     let res = server.request_raw("POST", &b.path("/transactions"), &body);
     assert_status(&res, 201, "POST amount -0");
     let txn = res.json();
@@ -377,7 +493,11 @@ fn spec_3_7_negative_zero_transaction_amount_means_zero() {
     let body = format!(
         r#"{{"account_id": "{account}", "date": "2026-10-04", "amount": -0, "subtransactions": [{{"amount": 0, "category_id": "{category}"}}]}}"#
     );
-    assert_status(&server.request_raw("POST", &b.path("/transactions"), &body), 201, "POST split of -0 as 0");
+    assert_status(
+        &server.request_raw("POST", &b.path("/transactions"), &body),
+        201,
+        "POST split of -0 as 0",
+    );
 }
 
 // ---- 3.8 ----
@@ -407,7 +527,11 @@ fn spec_3_8_transaction_dates_must_be_real_dates_in_range() {
         json!(["2026-10-04"]),
     ] {
         let body = with(&b.spend(-1), "date", Some(bad.clone()));
-        assert_error(&server.post_transaction(&b.plan, &body), 400, &format!("POST date {bad}"));
+        assert_error(
+            &server.post_transaction(&b.plan, &body),
+            400,
+            &format!("POST date {bad}"),
+        );
         let res = server.patch_transaction(&b.plan, &id, &json!({"date": bad}));
         assert_error(&res, 400, &format!("PATCH date {bad}"));
     }
@@ -418,8 +542,16 @@ fn spec_3_8_transaction_dates_must_be_real_dates_in_range() {
 fn spec_3_8_transaction_dates_accept_any_real_date_in_range() {
     let server = Server::start();
     let b = Budget::new(&server);
-    for date in ["1900-01-01", "2999-12-31", "2000-02-29", "2028-02-29", "2026-12-31", "2099-01-01"] {
-        let txn = server.create_transaction(&b.plan, &with(&b.spend(-1), "date", Some(json!(date))));
+    for date in [
+        "1900-01-01",
+        "2999-12-31",
+        "2000-02-29",
+        "2028-02-29",
+        "2026-12-31",
+        "2099-01-01",
+    ] {
+        let txn =
+            server.create_transaction(&b.plan, &with(&b.spend(-1), "date", Some(json!(date))));
         assert_eq!(txn["date"], date);
         let got = server.patch_transaction_ok(&b.plan, &id_of(&txn), &json!({"date": date}));
         assert_eq!(got["date"], date);
@@ -432,8 +564,14 @@ fn spec_3_8_transaction_dates_accept_any_real_date_in_range() {
 fn spec_3_9_memos_are_up_to_500_characters() {
     let server = Server::start();
     let b = Budget::new(&server);
-    for memo in ["x".repeat(500), "\u{1f600}".repeat(500), "\u{e9}".repeat(500), " ".repeat(500)] {
-        let txn = server.create_transaction(&b.plan, &with(&b.spend(-1), "memo", Some(json!(memo))));
+    for memo in [
+        "x".repeat(500),
+        "\u{1f600}".repeat(500),
+        "\u{e9}".repeat(500),
+        " ".repeat(500),
+    ] {
+        let txn =
+            server.create_transaction(&b.plan, &with(&b.spend(-1), "memo", Some(json!(memo))));
         assert_eq!(txn["memo"], json!(memo));
         let got = server.patch_transaction_ok(&b.plan, &id_of(&txn), &json!({"memo": memo}));
         assert_eq!(got["memo"], json!(memo));
@@ -455,11 +593,23 @@ fn spec_3_10_null_for_non_nullable_transaction_fields_returns_400() {
     let b = Budget::new(&server);
     let id = id_of(&server.create_transaction(&b.plan, &b.spend(-1)));
     let before = server.plan_snapshot(&b.plan);
-    for field in ["account_id", "date", "amount", "cleared", "approved", "subtransactions"] {
+    for field in [
+        "account_id",
+        "date",
+        "amount",
+        "cleared",
+        "approved",
+        "subtransactions",
+    ] {
         let body = with(&b.spend(-1), field, Some(Value::Null));
-        assert_error(&server.post_transaction(&b.plan, &body), 400, &format!("POST {field} null"));
+        assert_error(
+            &server.post_transaction(&b.plan, &body),
+            400,
+            &format!("POST {field} null"),
+        );
         if field != "account_id" {
-            let res = server.patch_transaction(&b.plan, &id, &with(&json!({}), field, Some(Value::Null)));
+            let res =
+                server.patch_transaction(&b.plan, &id, &with(&json!({}), field, Some(Value::Null)));
             assert_error(&res, 400, &format!("PATCH {field} null"));
         }
     }
@@ -470,9 +620,16 @@ fn spec_3_10_null_for_non_nullable_transaction_fields_returns_400() {
 fn spec_3_10_transaction_patch_without_known_fields_changes_nothing() {
     let server = Server::start();
     let b = Budget::new(&server);
-    let txn = server.create_transaction(&b.plan, &merged(&b.spend(-1), &json!({"memo": "m", "flag_color": "red"})));
+    let txn = server.create_transaction(
+        &b.plan,
+        &merged(&b.spend(-1), &json!({"memo": "m", "flag_color": "red"})),
+    );
     let before = server.plan_snapshot(&b.plan);
-    for body in [json!({}), json!({"foo": 1}), json!({"name": "x", "note": null})] {
+    for body in [
+        json!({}),
+        json!({"foo": 1}),
+        json!({"name": "x", "note": null}),
+    ] {
         let got = server.patch_transaction_ok(&b.plan, &id_of(&txn), &body);
         assert_eq!(spec_fields(&got), spec_fields(&txn), "PATCH {body}");
     }
@@ -486,7 +643,12 @@ fn spec_3_11_failed_transaction_post_creates_nothing() {
     let server = Server::start();
     let b = Budget::new(&server);
     let before = server.plan_snapshot(&b.plan);
-    let named = |extra: Value| merged(&with(&b.spend(-1), "payee_name", Some(json!("Brand New"))), &extra);
+    let named = |extra: Value| {
+        merged(
+            &with(&b.spend(-1), "payee_name", Some(json!("Brand New"))),
+            &extra,
+        )
+    };
     for body in [
         named(json!({"date": "2026-02-30"})),
         named(json!({"category_id": "nope"})),
@@ -494,7 +656,9 @@ fn spec_3_11_failed_transaction_post_creates_nothing() {
         named(json!({"flag_color": "pink"})),
         named(json!({"memo": "x".repeat(501)})),
         named(json!({"category_id": null})),
-        named(json!({"subtransactions": [{"amount": -2, "category_id": b.groceries}], "category_id": null})),
+        named(
+            json!({"subtransactions": [{"amount": -2, "category_id": b.groceries}], "category_id": null}),
+        ),
         json!({"account_id": b.house.id, "date": "2026-10-04", "amount": 1, "payee_name": "Brand New", "category_id": b.groceries}),
         json!({"account_id": b.checking.id, "date": "2026-10-04", "amount": 1, "payee_name": "Brand New", "payee_id": "nope"}),
         json!({"account_id": b.checking.id, "date": "2026-10-04", "amount": 1, "payee_id": b.house.payee}),
@@ -516,16 +680,37 @@ fn spec_3_11_failed_transaction_patch_changes_nothing() {
     let out = id_of(&out);
     let before = server.plan_snapshot(&b.plan);
     for (id, body) in [
-        (&plain, json!({"payee_name": "Brand New", "memo": "changed", "amount": 1.5})),
-        (&plain, json!({"payee_name": "Brand New", "category_id": null})),
-        (&plain, json!({"payee_id": b.savings.payee, "category_id": b.groceries})),
-        (&plain, json!({"payee_id": b.house.payee, "memo": "changed", "flag_color": "nope"})),
-        (&plain, json!({"subtransactions": [{"amount": -1, "category_id": b.groceries}], "category_id": b.groceries})),
+        (
+            &plain,
+            json!({"payee_name": "Brand New", "memo": "changed", "amount": 1.5}),
+        ),
+        (
+            &plain,
+            json!({"payee_name": "Brand New", "category_id": null}),
+        ),
+        (
+            &plain,
+            json!({"payee_id": b.savings.payee, "category_id": b.groceries}),
+        ),
+        (
+            &plain,
+            json!({"payee_id": b.house.payee, "memo": "changed", "flag_color": "nope"}),
+        ),
+        (
+            &plain,
+            json!({"subtransactions": [{"amount": -1, "category_id": b.groceries}], "category_id": b.groceries}),
+        ),
         (&out, json!({"payee_name": "Brand New"})),
         (&out, json!({"payee_id": b.house.payee})),
         (&out, json!({"amount": 1000, "date": "2026-02-30"})),
-        (&out, json!({"date": "2026-12-01", "category_id": b.groceries})),
-        (&out, json!({"memo": "changed", "subtransactions": [{"amount": -500, "category_id": b.groceries}]})),
+        (
+            &out,
+            json!({"date": "2026-12-01", "category_id": b.groceries}),
+        ),
+        (
+            &out,
+            json!({"memo": "changed", "subtransactions": [{"amount": -500, "category_id": b.groceries}]}),
+        ),
     ] {
         let res = server.patch_transaction(&b.plan, id, &body);
         assert_error(&res, 400, &format!("PATCH {body}"));
@@ -547,7 +732,11 @@ fn spec_3_11_concurrent_payee_names_create_one_payee() {
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    let shops: Vec<Value> = server.payees(&b.plan).into_iter().filter(|p| p["name"] == "Corner Shop").collect();
+    let shops: Vec<Value> = server
+        .payees(&b.plan)
+        .into_iter()
+        .filter(|p| p["name"] == "Corner Shop")
+        .collect();
     assert_eq!(shops.len(), 1, "{shops:?}");
     for t in &txns {
         assert_eq!(t["payee_id"], shops[0]["id"]);
@@ -627,10 +816,25 @@ fn spec_4_4_deleting_a_plan_deletes_its_transactions() {
     let other = Budget::new(&server);
     let id = id_of(&server.create_transaction(&b.plan, &b.spend(-1)));
     let kept = server.create_transaction(&other.plan, &other.spend(-2));
-    assert_status(&server.delete(&format!("/plans/{}", b.plan)), 204, "DELETE plan");
-    assert_error(&server.get(&b.path("/transactions")), 404, "GET deleted plan's transactions");
-    assert_error(&server.get_transaction(&b.plan, &id), 404, "GET deleted plan's transaction");
-    assert_eq!(ids_of(&server.transactions(&other.plan)), vec![id_of(&kept)]);
+    assert_status(
+        &server.delete(&format!("/plans/{}", b.plan)),
+        204,
+        "DELETE plan",
+    );
+    assert_error(
+        &server.get(&b.path("/transactions")),
+        404,
+        "GET deleted plan's transactions",
+    );
+    assert_error(
+        &server.get_transaction(&b.plan, &id),
+        404,
+        "GET deleted plan's transaction",
+    );
+    assert_eq!(
+        ids_of(&server.transactions(&other.plan)),
+        vec![id_of(&kept)]
+    );
 }
 
 // ---- 4.5 ----
@@ -644,9 +848,16 @@ fn spec_4_5_another_plans_transaction_is_not_found() {
     let id = id_of(&theirs);
     assert_error(&server.get_transaction(&b.plan, &id), 404, "GET");
     assert_status(&server.head(&b.txn_path(&id)), 404, "HEAD");
-    assert_error(&server.patch_transaction(&b.plan, &id, &json!({"memo": "x"})), 404, "PATCH");
+    assert_error(
+        &server.patch_transaction(&b.plan, &id, &json!({"memo": "x"})),
+        404,
+        "PATCH",
+    );
     assert_error(&server.delete_transaction(&b.plan, &id), 404, "DELETE");
-    assert_eq!(spec_fields(&server.transaction(&other.plan, &id)), spec_fields(&theirs));
+    assert_eq!(
+        spec_fields(&server.transaction(&other.plan, &id)),
+        spec_fields(&theirs)
+    );
 }
 
 #[test]
@@ -658,22 +869,47 @@ fn spec_4_5_body_fields_from_another_plan_return_400() {
     let mine = id_of(&server.create_transaction(&b.plan, &b.spend(-1)));
     let before = server.plan_snapshot(&b.plan);
     for (what, body) in [
-        ("account_id", with(&b.spend(-1), "account_id", Some(json!(other.checking.id)))),
-        ("payee_id", with(&b.spend(-1), "payee_id", Some(json!(their_payee)))),
-        ("transfer payee", json!({"account_id": b.checking.id, "date": "2026-10-04", "amount": -1, "payee_id": other.savings.payee})),
-        ("category_id", with(&b.spend(-1), "category_id", Some(json!(other.groceries)))),
-        ("payment category", with(&b.spend(-1), "category_id", Some(json!(other.visa_payment)))),
-        ("sub category_id", json!({"account_id": b.checking.id, "date": "2026-10-04", "amount": -1,
-                                   "subtransactions": [{"amount": -1, "category_id": other.groceries}]})),
+        (
+            "account_id",
+            with(&b.spend(-1), "account_id", Some(json!(other.checking.id))),
+        ),
+        (
+            "payee_id",
+            with(&b.spend(-1), "payee_id", Some(json!(their_payee))),
+        ),
+        (
+            "transfer payee",
+            json!({"account_id": b.checking.id, "date": "2026-10-04", "amount": -1, "payee_id": other.savings.payee}),
+        ),
+        (
+            "category_id",
+            with(&b.spend(-1), "category_id", Some(json!(other.groceries))),
+        ),
+        (
+            "payment category",
+            with(&b.spend(-1), "category_id", Some(json!(other.visa_payment))),
+        ),
+        (
+            "sub category_id",
+            json!({"account_id": b.checking.id, "date": "2026-10-04", "amount": -1,
+                                   "subtransactions": [{"amount": -1, "category_id": other.groceries}]}),
+        ),
     ] {
-        assert_error(&server.post_transaction(&b.plan, &body), 400, &format!("POST with another plan's {what}"));
+        assert_error(
+            &server.post_transaction(&b.plan, &body),
+            400,
+            &format!("POST with another plan's {what}"),
+        );
     }
     for (what, body) in [
         ("account_id", json!({"account_id": other.checking.id})),
         ("payee_id", json!({"payee_id": their_payee})),
         ("transfer payee", json!({"payee_id": other.savings.payee})),
         ("category_id", json!({"category_id": other.groceries})),
-        ("sub category_id", json!({"subtransactions": [{"amount": -1, "category_id": other.groceries}]})),
+        (
+            "sub category_id",
+            json!({"subtransactions": [{"amount": -1, "category_id": other.groceries}]}),
+        ),
     ] {
         let res = server.patch_transaction(&b.plan, &mine, &body);
         assert_error(&res, 400, &format!("PATCH with another plan's {what}"));

@@ -58,7 +58,11 @@ fn spec_3_2_head_responses_never_have_a_body() {
     ] {
         let res = server.head(&path);
         assert_status(&res, status, &format!("HEAD {path}"));
-        assert!(res.body.is_empty(), "HEAD {path} ({status}) returned a body: {:?}", res.text());
+        assert!(
+            res.body.is_empty(),
+            "HEAD {path} ({status}) returned a body: {:?}",
+            res.text()
+        );
     }
 }
 
@@ -76,7 +80,11 @@ fn spec_3_4_head_gets_the_get_status_outside_plans() {
     ] {
         let get = server.get(&path);
         let head = server.head(&path);
-        assert_eq!(head.status, get.status, "HEAD {path} got {}, GET got {}", head.status, get.status);
+        assert_eq!(
+            head.status, get.status,
+            "HEAD {path} got {}, GET got {}",
+            head.status, get.status
+        );
     }
 }
 
@@ -107,13 +115,28 @@ fn spec_3_6_ignores_odd_but_valid_query_strings() {
     let server = Server::start();
     let (plan, checking, ..) = populated_plan(&server, "Household");
     let before = snapshot(&server, &plan);
-    for query in ["?", "?&&", "?=", "?x", "?x=%FF%FE", "?x=%00&y=", "?name=Other&name=&type=savings", "?a=1;b=2"] {
+    for query in [
+        "?",
+        "?&&",
+        "?=",
+        "?x",
+        "?x=%FF%FE",
+        "?x=%00&y=",
+        "?name=Other&name=&type=savings",
+        "?a=1;b=2",
+    ] {
         let plans = server.list(&format!("/plans{query}"));
         assert_eq!(plans.len(), 1, "GET /plans{query}");
-        assert_eq!(server.list(&format!("/plans/{plan}/accounts{query}")), before["accounts"].as_array().unwrap().clone());
+        assert_eq!(
+            server.list(&format!("/plans/{plan}/accounts{query}")),
+            before["accounts"].as_array().unwrap().clone()
+        );
         let got = server.get_json(&format!("{}{query}", account_url(&plan, &id_of(&checking))));
         assert_eq!(got["id"], checking["id"], "GET account{query}");
-        let res = server.patch(&format!("{}{query}", account_url(&plan, &id_of(&checking))), &json!({}));
+        let res = server.patch(
+            &format!("{}{query}", account_url(&plan, &id_of(&checking))),
+            &json!({}),
+        );
         assert_status(&res, 200, &format!("PATCH account{query}"));
     }
     assert_eq!(snapshot(&server, &plan), before);
@@ -131,30 +154,86 @@ fn spec_3_11_method_not_allowed_requests_change_nothing() {
     let p = format!("/plans/{plan}");
     for (method, path, body) in [
         ("DELETE", "/plans".to_owned(), json!({})),
-        ("PATCH", "/plans".to_owned(), json!({"name": "Renamed", "currency_code": "EUR"})),
+        (
+            "PATCH",
+            "/plans".to_owned(),
+            json!({"name": "Renamed", "currency_code": "EUR"}),
+        ),
         ("PUT", p.clone(), json!({"name": "Renamed"})),
         ("POST", p.clone(), json!({"name": "Renamed"})),
         ("DELETE", format!("{p}/accounts"), json!({})),
-        ("PATCH", format!("{p}/accounts"), json!({"name": "Renamed", "closed": true})),
-        ("PUT", account_url(&plan, &id_of(&checking)), json!({"name": "Renamed"})),
-        ("POST", account_url(&plan, &id_of(&checking)), json!({"name": "Renamed", "type": "checking"})),
+        (
+            "PATCH",
+            format!("{p}/accounts"),
+            json!({"name": "Renamed", "closed": true}),
+        ),
+        (
+            "PUT",
+            account_url(&plan, &id_of(&checking)),
+            json!({"name": "Renamed"}),
+        ),
+        (
+            "POST",
+            account_url(&plan, &id_of(&checking)),
+            json!({"name": "Renamed", "type": "checking"}),
+        ),
         ("DELETE", format!("{p}/payees"), json!({})),
-        ("PUT", payee_url(&plan, &id_of(&payee)), json!({"name": "Renamed"})),
-        ("POST", payee_url(&plan, &id_of(&payee)), json!({"name": "Renamed"})),
+        (
+            "PUT",
+            payee_url(&plan, &id_of(&payee)),
+            json!({"name": "Renamed"}),
+        ),
+        (
+            "POST",
+            payee_url(&plan, &id_of(&payee)),
+            json!({"name": "Renamed"}),
+        ),
         ("DELETE", format!("{p}/categories"), json!({})),
-        ("PATCH", format!("{p}/categories"), json!({"name": "Renamed"})),
-        ("PUT", category_url(&plan, &id_of(&category)), json!({"name": "Renamed"})),
-        ("POST", category_url(&plan, &id_of(&category)), json!({"group_id": id_of(&group), "name": "Renamed"})),
+        (
+            "PATCH",
+            format!("{p}/categories"),
+            json!({"name": "Renamed"}),
+        ),
+        (
+            "PUT",
+            category_url(&plan, &id_of(&category)),
+            json!({"name": "Renamed"}),
+        ),
+        (
+            "POST",
+            category_url(&plan, &id_of(&category)),
+            json!({"group_id": id_of(&group), "name": "Renamed"}),
+        ),
         ("DELETE", format!("{p}/category_groups"), json!({})),
-        ("PATCH", format!("{p}/category_groups"), json!({"hidden": true})),
-        ("PUT", group_url(&plan, &id_of(&group)), json!({"name": "Renamed"})),
-        ("POST", group_url(&plan, &id_of(&group)), json!({"name": "Renamed"})),
+        (
+            "PATCH",
+            format!("{p}/category_groups"),
+            json!({"hidden": true}),
+        ),
+        (
+            "PUT",
+            group_url(&plan, &id_of(&group)),
+            json!({"name": "Renamed"}),
+        ),
+        (
+            "POST",
+            group_url(&plan, &id_of(&group)),
+            json!({"name": "Renamed"}),
+        ),
     ] {
         let res = server.request_raw(method, &path, &body.to_string());
         assert_error(&res, 405, &format!("{method} {path}"));
     }
-    assert_eq!(server.list("/plans"), plans_before, "a 405 request changed the plans");
-    assert_eq!(snapshot(&server, &plan), before, "a 405 request changed the plan's contents");
+    assert_eq!(
+        server.list("/plans"),
+        plans_before,
+        "a 405 request changed the plans"
+    );
+    assert_eq!(
+        snapshot(&server, &plan),
+        before,
+        "a 405 request changed the plan's contents"
+    );
     assert!(server.accounts(&other).is_empty());
 }
 
@@ -166,8 +245,16 @@ fn spec_4_4_deleting_a_plan_leaves_other_plans_whole() {
     let (doomed, ..) = populated_plan(&server, "Doomed");
     let (kept, checking, visa, payee, group, category) = populated_plan(&server, "Kept");
     let before = snapshot(&server, &kept);
-    assert_status(&server.delete(&format!("/plans/{doomed}")), 204, "DELETE plan");
-    assert_eq!(snapshot(&server, &kept), before, "deleting one plan changed another");
+    assert_status(
+        &server.delete(&format!("/plans/{doomed}")),
+        204,
+        "DELETE plan",
+    );
+    assert_eq!(
+        snapshot(&server, &kept),
+        before,
+        "deleting one plan changed another"
+    );
     for path in [
         account_url(&kept, &id_of(&checking)),
         account_url(&kept, &id_of(&visa)),
@@ -182,9 +269,19 @@ fn spec_4_4_deleting_a_plan_leaves_other_plans_whole() {
     // The kept plan's Starting Balance payee is still the one its starting balances use.
     let res = server.delete(&payee_url(
         &kept,
-        &id_of(server.payees(&kept).iter().find(|p| p["name"] == "Starting Balance").expect("Starting Balance payee")),
+        &id_of(
+            server
+                .payees(&kept)
+                .iter()
+                .find(|p| p["name"] == "Starting Balance")
+                .expect("Starting Balance payee"),
+        ),
     ));
-    assert_error(&res, 409, "DELETE the kept plan's Starting Balance payee, still in use");
+    assert_error(
+        &res,
+        409,
+        "DELETE the kept plan's Starting Balance payee, still in use",
+    );
 }
 
 // ---- 5.7 ----
@@ -201,7 +298,10 @@ fn spec_5_7_rename_keeps_payment_category_note_hidden_and_place() {
     server.patch_ok(&url, &json!({"note": "pay in full", "hidden": true}));
     let before = server.get_json(&url);
 
-    let renamed = server.patch_ok(&account_url(&plan, &id_of(&visa)), &json!({"name": "Visa Gold", "note": "gold"}));
+    let renamed = server.patch_ok(
+        &account_url(&plan, &id_of(&visa)),
+        &json!({"name": "Visa Gold", "note": "gold"}),
+    );
     assert_matches(
         &renamed,
         &json!({"name": "Visa Gold", "note": "gold", "payment_category_id": visa_category, "balance": -350000}),
@@ -218,7 +318,11 @@ fn spec_5_7_rename_keeps_payment_category_note_hidden_and_place() {
     let listed = internal["categories"].as_array().unwrap();
     assert_eq!(
         ids_of(listed),
-        [str_field(&amex, "payment_category_id"), visa_category.clone(), str_field(&line, "payment_category_id")],
+        [
+            str_field(&amex, "payment_category_id"),
+            visa_category.clone(),
+            str_field(&line, "payment_category_id")
+        ],
         "renaming moved the payment category"
     );
     assert_eq!(names_of(listed), ["Amex", "Visa Gold", "Line"]);
@@ -235,8 +339,16 @@ fn spec_5_7_rename_back_and_forth_keeps_names_in_step() {
     for name in ["Visa Gold", "visa", "Visa", " Visa ", "💳"] {
         server.patch_ok(&url, &json!({"name": name}));
         assert_eq!(server.get_json(&url)["name"], name);
-        assert_eq!(server.get_json(&payee)["name"], format!("Transfer : {name}"), "transfer payee after rename to {name:?}");
-        assert_eq!(server.get_json(&category)["name"], name, "payment category after rename to {name:?}");
+        assert_eq!(
+            server.get_json(&payee)["name"],
+            format!("Transfer : {name}"),
+            "transfer payee after rename to {name:?}"
+        );
+        assert_eq!(
+            server.get_json(&category)["name"],
+            name,
+            "payment category after rename to {name:?}"
+        );
     }
 }
 
@@ -249,20 +361,42 @@ fn spec_6_2_uniqueness_ignores_transfer_payees_after_account_renames() {
     let checking = server.add_account(&plan, "Checking", "checking", 0);
     let shop = server.create_payee(&plan, "Transfer : Savings");
     // The account's transfer payee takes the name the user payee has; neither conflicts.
-    server.patch_ok(&account_url(&plan, &id_of(&checking)), &json!({"name": "Savings"}));
-    let transfer = server.get_json(&payee_url(&plan, &str_field(&checking, "transfer_payee_id")));
+    server.patch_ok(
+        &account_url(&plan, &id_of(&checking)),
+        &json!({"name": "Savings"}),
+    );
+    let transfer = server.get_json(&payee_url(
+        &plan,
+        &str_field(&checking, "transfer_payee_id"),
+    ));
     assert_eq!(transfer["name"], "Transfer : Savings");
-    assert_eq!(server.get_json(&payee_url(&plan, &id_of(&shop)))["name"], "Transfer : Savings");
+    assert_eq!(
+        server.get_json(&payee_url(&plan, &id_of(&shop)))["name"],
+        "Transfer : Savings"
+    );
     // The user payee still holds the name against other user payees.
-    let res = server.post(&format!("/plans/{plan}/payees"), &json!({"name": "Transfer : Savings"}));
-    assert_error(&res, 409, "POST a second user payee named Transfer : Savings");
+    let res = server.post(
+        &format!("/plans/{plan}/payees"),
+        &json!({"name": "Transfer : Savings"}),
+    );
+    assert_error(
+        &res,
+        409,
+        "POST a second user payee named Transfer : Savings",
+    );
     let other = server.create_payee(&plan, "Other");
-    let res = server.patch(&payee_url(&plan, &id_of(&other)), &json!({"name": "Transfer : Savings"}));
+    let res = server.patch(
+        &payee_url(&plan, &id_of(&other)),
+        &json!({"name": "Transfer : Savings"}),
+    );
     assert_error(&res, 409, "rename a user payee to Transfer : Savings");
     // The name the transfer payee gave up was never taken.
     server.create_payee(&plan, "Transfer : Checking");
     // And the user payee keeps its name without conflict.
-    server.patch_ok(&payee_url(&plan, &id_of(&shop)), &json!({"name": "Transfer : Savings"}));
+    server.patch_ok(
+        &payee_url(&plan, &id_of(&shop)),
+        &json!({"name": "Transfer : Savings"}),
+    );
 }
 
 // ---- 7.4 ----
@@ -280,7 +414,10 @@ fn spec_7_4_group_may_be_renamed_to_a_name_in_use() {
         assert_eq!(patched["internal"], false);
     }
     let groups = server.groups(&plan);
-    assert_eq!(names_of(&groups), ["Credit Card Payments", "Bills", "Games"]);
+    assert_eq!(
+        names_of(&groups),
+        ["Credit Card Payments", "Bills", "Games"]
+    );
     assert_eq!(ids_of(&groups[1..]), [bills, fun]);
     assert_eq!(groups[0]["internal"], true);
 }

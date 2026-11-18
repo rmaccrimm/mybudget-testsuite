@@ -8,7 +8,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use mybudget_testsuite::{
-    DataDir, Server, Value, assert_matches, assert_month_identity, assert_same_data, credit_entry, id_of, json, str_field,
+    DataDir, Server, Value, assert_matches, assert_month_identity, assert_same_data, credit_entry,
+    id_of, json, str_field,
 };
 
 const RTA: &str = "ready_to_assign";
@@ -53,7 +54,10 @@ fn month_of(date: &str) -> usize {
     let year: usize = date[..4].parse().unwrap();
     let month: usize = date[5..7].parse().unwrap();
     let n = year * 12 + month - 1;
-    assert!((FIRST_MONTH..FIRST_MONTH + CHECKED_MONTHS).contains(&n), "date {date} outside the window");
+    assert!(
+        (FIRST_MONTH..FIRST_MONTH + CHECKED_MONTHS).contains(&n),
+        "date {date} outside the window"
+    );
     n - FIRST_MONTH
 }
 
@@ -73,7 +77,15 @@ fn kind_of(ty: &str) -> Kind {
     }
 }
 
-const TYPES: [&str; 7] = ["checking", "savings", "cash", "creditCard", "lineOfCredit", "otherAsset", "otherLiability"];
+const TYPES: [&str; 7] = [
+    "checking",
+    "savings",
+    "cash",
+    "creditCard",
+    "lineOfCredit",
+    "otherAsset",
+    "otherLiability",
+];
 
 #[derive(Clone, Debug)]
 struct Account {
@@ -118,7 +130,16 @@ impl Edits {
             deleted: 0,
         };
         // Cards and cash accounts interleaved, and a tracking account of each kind.
-        for ty in ["checking", "creditCard", "savings", "lineOfCredit", "cash", "creditCard", "otherAsset", "otherLiability"] {
+        for ty in [
+            "checking",
+            "creditCard",
+            "savings",
+            "lineOfCredit",
+            "cash",
+            "creditCard",
+            "otherAsset",
+            "otherLiability",
+        ] {
             edits.create_account(ty, 0);
         }
         for group in ["Everyday", "Bills"] {
@@ -143,7 +164,11 @@ impl Edits {
 
     /// A category for a line: a user category, or now and then Ready to Assign.
     fn category(&mut self) -> String {
-        if self.rng.below(5) == 0 { RTA.to_owned() } else { self.rng.pick(&self.users).clone() }
+        if self.rng.below(5) == 0 {
+            RTA.to_owned()
+        } else {
+            self.rng.pick(&self.users).clone()
+        }
     }
 
     /// Between one and three subtransactions adding up to `total`.
@@ -152,7 +177,11 @@ impl Edits {
         let mut left = total;
         let mut subs = Vec::new();
         for i in 0..n {
-            let amount = if i == n - 1 { left } else { self.rng.range(-150000, 60000) };
+            let amount = if i == n - 1 {
+                left
+            } else {
+                self.rng.range(-150000, 60000)
+            };
             left -= amount;
             let category = self.category();
             subs.push(json!({"amount": amount, "category_id": category}));
@@ -161,12 +190,21 @@ impl Edits {
     }
 
     fn account_by_id(&self, id: &str) -> Account {
-        self.accounts.iter().find(|a| a.id == id).unwrap_or_else(|| panic!("no account {id}")).clone()
+        self.accounts
+            .iter()
+            .find(|a| a.id == id)
+            .unwrap_or_else(|| panic!("no account {id}"))
+            .clone()
     }
 
     /// An account other than `not`.
     fn other_account(&mut self, not: &str) -> Account {
-        let others: Vec<Account> = self.accounts.iter().filter(|a| a.id != not).cloned().collect();
+        let others: Vec<Account> = self
+            .accounts
+            .iter()
+            .filter(|a| a.id != not)
+            .cloned()
+            .collect();
         self.rng.pick(&others).clone()
     }
 
@@ -179,12 +217,19 @@ impl Edits {
         }
         let a = self.server.create_account(&self.plan, &body);
         let payment = a["payment_category_id"].as_str().map(str::to_owned);
-        self.accounts.push(Account { id: id_of(&a), payee: str_field(&a, "transfer_payee_id"), kind: kind_of(ty), payment });
+        self.accounts.push(Account {
+            id: id_of(&a),
+            payee: str_field(&a, "transfer_payee_id"),
+            kind: kind_of(ty),
+            payment,
+        });
     }
 
     fn create_category(&mut self, group: usize) {
         let name = self.name("Category");
-        let c = self.server.create_category(&self.plan, &self.groups[group], &name);
+        let c = self
+            .server
+            .create_category(&self.plan, &self.groups[group], &name);
         self.users.push(id_of(&c));
     }
 
@@ -242,7 +287,9 @@ impl Edits {
                 if split {
                     body["subtransactions"] = json!([]);
                 }
-                if (own.kind == Kind::Tracking) != (b.kind == Kind::Tracking) && self.rng.below(3) != 0 {
+                if (own.kind == Kind::Tracking) != (b.kind == Kind::Tracking)
+                    && self.rng.below(3) != 0
+                {
                     body["category_id"] = json!(self.category());
                 }
             }
@@ -272,7 +319,12 @@ impl Edits {
                 body["category_id"] = json!(self.category());
             }
         }
-        if self.server.patch_transaction(&self.plan, &str_field(&t, "id"), &body).status == 200 {
+        if self
+            .server
+            .patch_transaction(&self.plan, &str_field(&t, "id"), &body)
+            .status
+            == 200
+        {
             self.patched += 1;
         }
     }
@@ -293,7 +345,8 @@ impl Edits {
         let category = self.rng.pick(&categories).clone();
         let month = self.rng.range(2, 9) as usize;
         let amount = self.rng.range(-100000, 500000);
-        self.server.assign(&self.plan, &month_name(month), &category, amount);
+        self.server
+            .assign(&self.plan, &month_name(month), &category, amount);
         self.assigned.insert((category, month), amount);
     }
 
@@ -305,17 +358,29 @@ impl Edits {
             62..=79 => self.assign(),
             80..=83 if self.accounts.len() < 12 => {
                 let ty = *self.rng.pick(&TYPES);
-                let balance = if self.rng.below(2) == 0 { 0 } else { self.rng.range(-500000, 500000) };
+                let balance = if self.rng.below(2) == 0 {
+                    0
+                } else {
+                    self.rng.range(-500000, 500000)
+                };
                 self.create_account(ty, balance);
             }
             84..=86 => {
                 let a = self.rng.pick(&self.accounts).clone();
                 let closed = self.rng.below(2) == 0;
-                self.server.patch(&format!("/plans/{}/accounts/{}", self.plan, a.id), &json!({ "closed": closed }));
+                self.server.patch(
+                    &format!("/plans/{}/accounts/{}", self.plan, a.id),
+                    &json!({ "closed": closed }),
+                );
             }
             87..=89 if self.accounts.len() > 4 => {
                 let a = self.rng.pick(&self.accounts).clone();
-                if self.server.delete(&format!("/plans/{}/accounts/{}", self.plan, a.id)).status == 204 {
+                if self
+                    .server
+                    .delete(&format!("/plans/{}/accounts/{}", self.plan, a.id))
+                    .status
+                    == 204
+                {
                     self.accounts.retain(|x| x.id != a.id);
                     if let Some(payment) = &a.payment {
                         self.assigned.retain(|(c, _), _| c != payment);
@@ -334,7 +399,10 @@ impl Edits {
             94..=99 => {
                 let category = self.rng.pick(&self.users).clone();
                 let group = self.rng.pick(&self.groups).clone();
-                self.server.patch(&format!("/plans/{}/categories/{category}", self.plan), &json!({ "group_id": group }));
+                self.server.patch(
+                    &format!("/plans/{}/categories/{category}", self.plan),
+                    &json!({ "group_id": group }),
+                );
             }
             _ => self.post_transaction(),
         }
@@ -354,10 +422,21 @@ struct Expected {
 fn model(server: &Server, e: &Edits) -> Expected {
     let n = CHECKED_MONTHS;
     let accounts = server.accounts(&e.plan);
-    let kinds: HashMap<String, Kind> = accounts.iter().map(|a| (id_of(a), kind_of(&str_field(a, "type")))).collect();
+    let kinds: HashMap<String, Kind> = accounts
+        .iter()
+        .map(|a| (id_of(a), kind_of(&str_field(a, "type"))))
+        .collect();
     // Credit accounts in the order they were created (5.6 lists them oldest first).
-    let cards: Vec<String> = accounts.iter().map(id_of).filter(|id| kinds[id] == Kind::Credit).collect();
-    let card_index: HashMap<&str, usize> = cards.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
+    let cards: Vec<String> = accounts
+        .iter()
+        .map(id_of)
+        .filter(|id| kinds[id] == Kind::Credit)
+        .collect();
+    let card_index: HashMap<&str, usize> = cards
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id.as_str(), i))
+        .collect();
 
     // Every category in the order of 7.1: (id, the card it pays, if a payment category).
     let mut categories: Vec<(String, Option<usize>)> = Vec::new();
@@ -367,8 +446,13 @@ fn model(server: &Server, e: &Edits) -> Expected {
             categories.push((id_of(c), card));
         }
     }
-    let users: Vec<&str> = categories.iter().filter(|(_, k)| k.is_none()).map(|(id, _)| id.as_str()).collect();
-    let user_index: HashMap<&str, usize> = users.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+    let users: Vec<&str> = categories
+        .iter()
+        .filter(|(_, k)| k.is_none())
+        .map(|(id, _)| id.as_str())
+        .collect();
+    let user_index: HashMap<&str, usize> =
+        users.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let k_count = cards.len();
     let u_count = users.len();
 
@@ -402,7 +486,9 @@ fn model(server: &Server, e: &Edits) -> Expected {
                 }
                 return;
             }
-            let u = *user_index.get(category).unwrap_or_else(|| panic!("line with category {category}: {t}"));
+            let u = *user_index
+                .get(category)
+                .unwrap_or_else(|| panic!("line with category {category}: {t}"));
             match kind {
                 Kind::Cash => cash_lines[m][u] += amount,
                 _ => card_lines[m][card_index[account.as_str()]][u] += amount,
@@ -427,7 +513,15 @@ fn model(server: &Server, e: &Edits) -> Expected {
     let mut assigned_total = vec![0i64; n];
     let mut entries = Vec::new();
     for m in 0..n {
-        let carry: HashMap<&str, i64> = categories.iter().map(|(id, _)| (id.as_str(), available.get(id.as_str()).copied().unwrap_or(0).max(0))).collect();
+        let carry: HashMap<&str, i64> = categories
+            .iter()
+            .map(|(id, _)| {
+                (
+                    id.as_str(),
+                    available.get(id.as_str()).copied().unwrap_or(0).max(0),
+                )
+            })
+            .collect();
         let mut by_id: HashMap<&str, Value> = HashMap::new();
         let mut payment_activity = vec![0i64; k_count];
         for (u, &id) in users.iter().enumerate() {
@@ -436,7 +530,8 @@ fn model(server: &Server, e: &Edits) -> Expected {
             let avail = carry[id] + assigned(m, id) + activity;
             let spending: Vec<i64> = nets.iter().map(|&x| (-x).max(0)).collect();
             let refunds: Vec<i64> = nets.iter().map(|&x| x.max(0)).collect();
-            let funds = carry[id] + assigned(m, id) + cash_lines[m][u] + refunds.iter().sum::<i64>();
+            let funds =
+                carry[id] + assigned(m, id) + cash_lines[m][u] + refunds.iter().sum::<i64>();
             let spent: i64 = spending.iter().sum();
             let funded = spent.min(funds.max(0));
             let mut left = funded;
@@ -450,7 +545,10 @@ fn model(server: &Server, e: &Edits) -> Expected {
             available.insert(id, avail);
             cash_overspending[m] += cash;
             activity_total[m] += activity;
-            by_id.insert(id, credit_entry(id, assigned(m, id), activity, avail, cash, credit));
+            by_id.insert(
+                id,
+                credit_entry(id, assigned(m, id), activity, avail, cash, credit),
+            );
         }
         for (id, card) in &categories {
             let Some(k) = card else { continue };
@@ -459,13 +557,23 @@ fn model(server: &Server, e: &Edits) -> Expected {
             let cash = (-avail).max(0);
             available.insert(id.as_str(), avail);
             cash_overspending[m] += cash;
-            by_id.insert(id.as_str(), credit_entry(id, assigned(m, id), activity, avail, cash, 0));
+            by_id.insert(
+                id.as_str(),
+                credit_entry(id, assigned(m, id), activity, avail, cash, 0),
+            );
         }
         assigned_total[m] = categories.iter().map(|(id, _)| assigned(m, id)).sum();
-        entries.push(categories.iter().map(|(id, _)| by_id[id.as_str()].clone()).collect::<Vec<_>>());
+        entries.push(
+            categories
+                .iter()
+                .map(|(id, _)| by_id[id.as_str()].clone())
+                .collect::<Vec<_>>(),
+        );
     }
 
-    let net: Vec<i64> = (0..n).map(|m| income[m] + advances[m] - assigned_total[m]).collect();
+    let net: Vec<i64> = (0..n)
+        .map(|m| income[m] + advances[m] - assigned_total[m])
+        .collect();
     let mut months = Vec::new();
     let mut left_over = 0;
     for m in 0..n {
@@ -487,11 +595,24 @@ fn model(server: &Server, e: &Edits) -> Expected {
         }));
         left_over += net[m] - cos_last;
     }
-    let payments = categories.iter().filter(|(_, k)| k.is_some()).map(|(id, _)| id.clone()).collect();
-    Expected { months, order: categories.into_iter().map(|(id, _)| id).collect(), payments }
+    let payments = categories
+        .iter()
+        .filter(|(_, k)| k.is_some())
+        .map(|(id, _)| id.clone())
+        .collect();
+    Expected {
+        months,
+        order: categories.into_iter().map(|(id, _)| id).collect(),
+        payments,
+    }
 }
 
-const SEEDS: [u64; 4] = [0x9E3779B97F4A7C15, 0x2545F4914F6CDD1D, 0xA5A5_1234_5678_9ABC, 0x0123_4567_89AB_CDEF];
+const SEEDS: [u64; 4] = [
+    0x9E3779B97F4A7C15,
+    0x2545F4914F6CDD1D,
+    0xA5A5_1234_5678_9ABC,
+    0x0123_4567_89AB_CDEF,
+];
 const STEPS: usize = 360;
 const CHECKPOINTS: [usize; 3] = [120, 240, 360];
 
@@ -514,7 +635,11 @@ fn compare(mut check: impl FnMut(&Seen)) {
             edits.step();
             if CHECKPOINTS.contains(&step) {
                 let server = &edits.server;
-                let Expected { months, order, payments } = model(server, &edits);
+                let Expected {
+                    months,
+                    order,
+                    payments,
+                } = model(server, &edits);
                 let count = server.transactions(&edits.plan).len();
                 eprintln!(
                     "seed {seed:#x}, after {step} edits: {count} transactions; {} POSTs, {} PATCHes and {} DELETEs succeeded",
@@ -546,9 +671,19 @@ fn compare(mut check: impl FnMut(&Seen)) {
 
 /// The entry for `category` in the month's `categories`.
 fn entry_in(month: &Value, category: &Value, what: &str) -> Value {
-    let list = month["categories"].as_array().unwrap_or_else(|| panic!("{what}: `categories` isn't an array: {month}"));
-    let found: Vec<&Value> = list.iter().filter(|e| &e["category_id"] == category).collect();
-    assert_eq!(found.len(), 1, "{what}: month lists {category} {} times: {month}", found.len());
+    let list = month["categories"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{what}: `categories` isn't an array: {month}"));
+    let found: Vec<&Value> = list
+        .iter()
+        .filter(|e| &e["category_id"] == category)
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "{what}: month lists {category} {} times: {month}",
+        found.len()
+    );
     found[0].clone()
 }
 
@@ -570,9 +705,18 @@ fn spec_11_6_edited_plans_list_every_category_in_order() {
             .as_array()
             .unwrap_or_else(|| panic!("{}: `categories` isn't an array: {}", s.what, s.got))
             .iter()
-            .map(|e| e["category_id"].as_str().unwrap_or_else(|| panic!("{}: entry without category_id: {e}", s.what)))
+            .map(|e| {
+                e["category_id"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{}: entry without category_id: {e}", s.what))
+            })
             .collect();
-        assert_eq!(ids, s.order.iter().map(String::as_str).collect::<Vec<_>>(), "{}", s.what);
+        assert_eq!(
+            ids,
+            s.order.iter().map(String::as_str).collect::<Vec<_>>(),
+            "{}",
+            s.what
+        );
     });
 }
 
@@ -594,7 +738,11 @@ fn spec_12_4_edited_plans_match_the_model() {
             let entry = entry_in(&s.got, &want["category_id"], &s.what);
             assert_matches(&entry, &want, &format!("{}: payment category", s.what));
             let category = want["category_id"].as_str().unwrap();
-            assert_matches(&s.server.month_entry(s.plan, month, category), &want, &format!("{}: GET payment entry", s.what));
+            assert_matches(
+                &s.server.month_entry(s.plan, month, category),
+                &want,
+                &format!("{}: GET payment entry", s.what),
+            );
         }
     });
 }
@@ -634,11 +782,20 @@ fn spec_15_5_edited_plans_survive_kills_and_go_on_matching_the_model() {
             if CHECKPOINTS.contains(&step) {
                 let server = &edits.server;
                 let expected = model(server, &edits);
-                assert!(server.transactions(&edits.plan).len() >= 15, "seed {seed:#x}: too few transactions after {step} edits");
+                assert!(
+                    server.transactions(&edits.plan).len() >= 15,
+                    "seed {seed:#x}: too few transactions after {step} edits"
+                );
                 for want in expected.months {
                     let month = want["month"].as_str().unwrap().to_owned();
                     let got = server.month(&edits.plan, &month);
-                    assert_matches(&got, &want, &format!("seed {seed:#x}, after {step} edits and {restarts} restarts, {month}"));
+                    assert_matches(
+                        &got,
+                        &want,
+                        &format!(
+                            "seed {seed:#x}, after {step} edits and {restarts} restarts, {month}"
+                        ),
+                    );
                 }
             }
         }

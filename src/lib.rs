@@ -106,7 +106,9 @@ pub struct Finished {
 impl Finished {
     /// Whether it printed 1.3's `listening on` line.
     pub fn printed_listening(&self) -> bool {
-        self.stdout.iter().any(|line| line.starts_with("listening on"))
+        self.stdout
+            .iter()
+            .any(|line| line.starts_with("listening on"))
     }
 
     /// Whether some line on stderr has something other than white space.
@@ -120,20 +122,34 @@ impl Finished {
         match self.status.code() {
             Some(0) => panic!("{what}: exited with status 0; stderr {:?}", self.stderr),
             Some(_) => {}
-            None => panic!("{what}: was ended by a signal ({}), not an exit status", self.status),
+            None => panic!(
+                "{what}: was ended by a signal ({}), not an exit status",
+                self.status
+            ),
         }
-        assert!(self.wrote_stderr(), "{what}: wrote nothing to stderr (stdout {:?})", self.stdout);
+        assert!(
+            self.wrote_stderr(),
+            "{what}: wrote nothing to stderr (stdout {:?})",
+            self.stdout
+        );
     }
 
     /// Asserts that it exited with status 0.
     pub fn assert_succeeded(&self, what: &str) {
-        assert_eq!(self.status.code(), Some(0), "{what}: exited with {}; stderr {:?}", self.status, self.stderr);
+        assert_eq!(
+            self.status.code(),
+            Some(0),
+            "{what}: exited with {}; stderr {:?}",
+            self.status,
+            self.stderr
+        );
     }
 }
 
 /// The server binary: `MYBUDGET_SERVER_BIN`, set by `scripts/test.sh`.
 pub fn server_bin() -> String {
-    std::env::var("MYBUDGET_SERVER_BIN").expect("MYBUDGET_SERVER_BIN is not set; run the suite with scripts/test.sh")
+    std::env::var("MYBUDGET_SERVER_BIN")
+        .expect("MYBUDGET_SERVER_BIN is not set; run the suite with scripts/test.sh")
 }
 
 impl Launch {
@@ -150,7 +166,8 @@ impl Launch {
     /// Sets another environment variable. `MYBUDGET_ADDR` and `MYBUDGET_EXIT_ON_STDIN_EOF`
     /// are set as above, whatever this says.
     pub fn env(mut self, name: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Launch {
-        self.env.push((name.as_ref().to_owned(), value.as_ref().to_owned()));
+        self.env
+            .push((name.as_ref().to_owned(), value.as_ref().to_owned()));
         self
     }
 
@@ -173,7 +190,8 @@ impl Launch {
 
     /// Passes `args` on the command line.
     pub fn args<I: IntoIterator<Item = S>, S: AsRef<OsStr>>(mut self, args: I) -> Launch {
-        self.args.extend(args.into_iter().map(|a| a.as_ref().to_owned()));
+        self.args
+            .extend(args.into_iter().map(|a| a.as_ref().to_owned()));
         self
     }
 
@@ -207,9 +225,16 @@ impl Launch {
             if let Some(status) = process.exit_status() {
                 break status;
             }
-            if stop_if_listening && process.stdout_lines().iter().any(|l| l.starts_with("listening on")) {
+            if stop_if_listening
+                && process
+                    .stdout_lines()
+                    .iter()
+                    .any(|l| l.starts_with("listening on"))
+            {
                 process.kill();
-                break process.exit_status().expect("the killed process has an exit status");
+                break process
+                    .exit_status()
+                    .expect("the killed process has an exit status");
             }
             if Instant::now() >= deadline {
                 panic!(
@@ -223,7 +248,11 @@ impl Launch {
         for reader in process.readers.drain(..) {
             let _ = reader.join();
         }
-        Finished { status, stdout: process.stdout_lines(), stderr: process.stderr_lines() }
+        Finished {
+            status,
+            stdout: process.stdout_lines(),
+            stderr: process.stderr_lines(),
+        }
     }
 
     /// Makes stdin a pipe whose write end the `Process` keeps.
@@ -257,7 +286,9 @@ impl Launch {
         // Only a test that asks for MYBUDGET_DATA gets it, whatever the suite's environment.
         cmd.env_remove(DATA_VAR);
         cmd.envs(self.env);
-        cmd.env("MYBUDGET_ADDR", &self.addr).stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.env("MYBUDGET_ADDR", &self.addr)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         match self.exit_on_stdin_eof {
             Some(value) => cmd.env(EXIT_ON_STDIN_EOF, value),
             None => cmd.env_remove(EXIT_ON_STDIN_EOF),
@@ -269,7 +300,8 @@ impl Launch {
         };
         let mut child = {
             let _lock = spawn_lock();
-            cmd.spawn().unwrap_or_else(|e| panic!("failed to start {bin}: {e}"))
+            cmd.spawn()
+                .unwrap_or_else(|e| panic!("failed to start {bin}: {e}"))
         };
         // Drop the command now: it may hold a copy of a pipe end given as stdin.
         drop(cmd);
@@ -295,18 +327,34 @@ impl Launch {
             Some((reader, stderr))
         } else {
             // Server output is prefixed so it can't pass for test-harness output.
-            readers.push(forward_output(stdout, Some(first_line), stdout_lines.clone()));
+            readers.push(forward_output(
+                stdout,
+                Some(first_line),
+                stdout_lines.clone(),
+            ));
             readers.push(forward_output(stderr, None, stderr_lines.clone()));
             None
         };
-        Process { child, stdin, first_line: Mutex::new(rx), held_output, stdout_lines, stderr_lines, readers }
+        Process {
+            child,
+            stdin,
+            first_line: Mutex::new(rx),
+            held_output,
+            stdout_lines,
+            stderr_lines,
+            readers,
+        }
     }
 
     /// Starts the server and waits until it prints `listening on <addr>` (SPEC 1.3).
     pub fn start(self) -> Server {
         let recipe = self.recipe();
         let mut process = self.spawn();
-        let line = process.first_line.get_mut().unwrap_or_else(|e| e.into_inner()).recv_timeout(STARTUP_TIMEOUT);
+        let line = process
+            .first_line
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .recv_timeout(STARTUP_TIMEOUT);
         let addr = line
             .ok()
             .and_then(|line| line.strip_prefix("listening on ").map(str::to_owned));
@@ -326,7 +374,12 @@ impl Launch {
             .timeout(REQUEST_TIMEOUT)
             .build()
             .expect("failed to build HTTP client");
-        Server { process, base_url: format!("http://{addr}"), client, recipe }
+        Server {
+            process,
+            base_url: format!("http://{addr}"),
+            client,
+            recipe,
+        }
     }
 }
 
@@ -352,12 +405,18 @@ impl Process {
 
     /// Every line the server has written to stdout so far.
     pub fn stdout_lines(&self) -> Vec<String> {
-        self.stdout_lines.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.stdout_lines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Every line the server has written to stderr so far.
     pub fn stderr_lines(&self) -> Vec<String> {
-        self.stderr_lines.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.stderr_lines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Waits up to `within` for a line on stderr that `pred` accepts; returns whether one
@@ -377,7 +436,10 @@ impl Process {
 
     /// Writes `bytes` to the server's stdin pipe.
     pub fn write_stdin(&mut self, bytes: &[u8]) {
-        let stdin = self.stdin.as_mut().expect("the server's stdin isn't a pipe the test holds");
+        let stdin = self
+            .stdin
+            .as_mut()
+            .expect("the server's stdin isn't a pipe the test holds");
         stdin
             .write_all(bytes)
             .and_then(|_| stdin.flush())
@@ -386,7 +448,9 @@ impl Process {
 
     /// Takes the write end of the server's stdin pipe.
     pub fn take_stdin(&mut self) -> ChildStdin {
-        self.stdin.take().expect("the server's stdin isn't a pipe the test holds")
+        self.stdin
+            .take()
+            .expect("the server's stdin isn't a pipe the test holds")
     }
 
     /// Closes the write end of the server's stdin pipe, so its stdin reaches end of file.
@@ -396,14 +460,19 @@ impl Process {
 
     /// Closes the read ends of the server's stdout and stderr (see `Launch::hold_output`).
     pub fn close_output(&mut self) {
-        let (reader, stderr) = self.held_output.take().expect("start the server with hold_output");
+        let (reader, stderr) = self
+            .held_output
+            .take()
+            .expect("start the server with hold_output");
         drop(reader.join().expect("the stdout reader panicked"));
         drop(stderr);
     }
 
     /// The exit status, if the server has exited.
     pub fn exit_status(&mut self) -> Option<ExitStatus> {
-        self.child.try_wait().expect("failed to check on the server process")
+        self.child
+            .try_wait()
+            .expect("failed to check on the server process")
     }
 
     /// Waits up to `within` for the server to exit; returns its status, or `None` if it's
@@ -424,7 +493,11 @@ impl Process {
     /// Asserts that the server exits with status 0 within `within`.
     pub fn assert_exits_with_0(&mut self, within: Duration, what: &str) {
         match self.wait_exit(within) {
-            Some(status) => assert_eq!(status.code(), Some(0), "{what}: the server exited with {status}"),
+            Some(status) => assert_eq!(
+                status.code(),
+                Some(0),
+                "{what}: the server exited with {status}"
+            ),
             None => panic!("{what}: the server was still running after {within:?}"),
         }
     }
@@ -470,7 +543,10 @@ impl Server {
     /// for it to listen. Its port may change.
     pub fn restart(&mut self) {
         self.kill();
-        let recipe = self.recipe.clone().expect("only a server started with stdin /dev/null can be restarted");
+        let recipe = self
+            .recipe
+            .clone()
+            .expect("only a server started with stdin /dev/null can be restarted");
         let fresh = recipe.launch().start();
         self.process = fresh.process;
         self.base_url = fresh.base_url;
@@ -479,7 +555,10 @@ impl Server {
     /// A handle that sends requests to this server from another thread, and reports a
     /// failed connection instead of panicking.
     pub fn remote(&self) -> Remote {
-        Remote { base_url: self.base_url.clone(), client: self.client.clone() }
+        Remote {
+            base_url: self.base_url.clone(),
+            client: self.client.clone(),
+        }
     }
 
     /// Full URL for `path`, which should start with `/`.
@@ -494,7 +573,8 @@ impl Server {
 
     /// Opens a plain TCP connection to the server.
     pub fn connect(&self) -> TcpStream {
-        let stream = TcpStream::connect(self.addr()).unwrap_or_else(|e| panic!("connect to {}: {e}", self.addr()));
+        let stream = TcpStream::connect(self.addr())
+            .unwrap_or_else(|e| panic!("connect to {}: {e}", self.addr()));
         stream.set_read_timeout(Some(REQUEST_TIMEOUT)).unwrap();
         stream.set_write_timeout(Some(REQUEST_TIMEOUT)).unwrap();
         stream
@@ -510,10 +590,13 @@ impl Server {
 /// encoding leaves the connection open; any other is read to end of file.
 pub fn read_response(stream: &mut TcpStream) -> Response {
     let framed = |raw: &[u8]| {
-        let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else { return false };
+        let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+            return false;
+        };
         let head = String::from_utf8_lossy(&raw[..end]).to_ascii_lowercase();
         head.split("\r\n").skip(1).any(|line| {
-            line.starts_with("content-length:") || (line.starts_with("transfer-encoding:") && line.contains("chunked"))
+            line.starts_with("content-length:")
+                || (line.starts_with("transfer-encoding:") && line.contains("chunked"))
         })
     };
     let mut raw = Vec::new();
@@ -527,10 +610,14 @@ pub fn read_response(stream: &mut TcpStream) -> Response {
         match stream.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => raw.extend_from_slice(&buf[..n]),
-            Err(e) => panic!("reading a response failed: {e}; got {:?}", String::from_utf8_lossy(&raw)),
+            Err(e) => panic!(
+                "reading a response failed: {e}; got {:?}",
+                String::from_utf8_lossy(&raw)
+            ),
         }
     }
-    parse_response(&raw).unwrap_or_else(|| panic!("malformed response {:?}", String::from_utf8_lossy(&raw)))
+    parse_response(&raw)
+        .unwrap_or_else(|| panic!("malformed response {:?}", String::from_utf8_lossy(&raw)))
 }
 
 /// Re-emits each line as `[server] ...` on the test's stderr (shown when a test fails) and
@@ -551,7 +638,9 @@ fn forward_output(
             }
             let text = String::from_utf8_lossy(&raw);
             let line = text.strip_suffix('\n').unwrap_or(&text).to_owned();
-            sink.lock().unwrap_or_else(|e| e.into_inner()).push(line.clone());
+            sink.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(line.clone());
             if let Some(tx) = first.take() {
                 let _ = tx.send(line.clone());
             }
@@ -570,11 +659,20 @@ pub struct Remote {
 impl Remote {
     /// Sends `method path`, with `body` as JSON if given. `Err` if no response came, as when
     /// the server has been killed.
-    pub fn try_request(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Response, String> {
+    pub fn try_request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Response, String> {
         let method = reqwest::Method::from_bytes(method.as_bytes()).expect("bad method");
-        let mut req = self.client.request(method, format!("{}{path}", self.base_url));
+        let mut req = self
+            .client
+            .request(method, format!("{}{path}", self.base_url));
         if let Some(body) = body {
-            req = req.header("Content-Type", "application/json").body(body.to_string());
+            req = req
+                .header("Content-Type", "application/json")
+                .body(body.to_string());
         }
         let res = req.send().map_err(|e| e.to_string())?;
         let status = res.status().as_u16();
@@ -583,7 +681,11 @@ impl Remote {
             .get(reqwest::header::CONTENT_TYPE)
             .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned());
         let body = res.bytes().map_err(|e| e.to_string())?.to_vec();
-        Ok(Response { status, content_type, body })
+        Ok(Response {
+            status,
+            content_type,
+            body,
+        })
     }
 }
 
@@ -617,7 +719,11 @@ fn parse_response(raw: &[u8]) -> Option<Response> {
         let mut rest = rest;
         loop {
             let line_end = rest.windows(2).position(|w| w == b"\r\n")?;
-            let size = std::str::from_utf8(&rest[..line_end]).ok()?.split(';').next()?.trim();
+            let size = std::str::from_utf8(&rest[..line_end])
+                .ok()?
+                .split(';')
+                .next()?
+                .trim();
             let size = usize::from_str_radix(size, 16).ok()?;
             rest = &rest[line_end + 2..];
             if size == 0 {
@@ -632,7 +738,11 @@ fn parse_response(raw: &[u8]) -> Option<Response> {
     } else {
         rest.to_vec()
     };
-    Some(Response { status, content_type, body })
+    Some(Response {
+        status,
+        content_type,
+        body,
+    })
 }
 
 /// A response read in full: status, `Content-Type` header and body.
@@ -652,7 +762,11 @@ impl Response {
     /// The body parsed as JSON. Panics with the body if it isn't JSON.
     pub fn json(&self) -> Value {
         serde_json::from_slice(&self.body).unwrap_or_else(|e| {
-            panic!("response body is not JSON ({e}): status {}, body {:?}", self.status, self.text())
+            panic!(
+                "response body is not JSON ({e}): status {}, body {:?}",
+                self.status,
+                self.text()
+            )
         })
     }
 
@@ -660,7 +774,11 @@ impl Response {
     /// `charset` are allowed).
     pub fn is_json_content_type(&self) -> bool {
         self.content_type.as_deref().is_some_and(|ct| {
-            ct.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json")
+            ct.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("application/json")
         })
     }
 }
@@ -676,14 +794,20 @@ impl Server {
         if let Some(body) = body {
             req = req.header("Content-Type", "application/json").body(body);
         }
-        let res = req.send().unwrap_or_else(|e| panic!("request to {path} failed: {e}"));
+        let res = req
+            .send()
+            .unwrap_or_else(|e| panic!("request to {path} failed: {e}"));
         let status = res.status().as_u16();
         let content_type = res
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
             .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned());
         let body = res.bytes().expect("failed to read response body").to_vec();
-        Response { status, content_type, body }
+        Response {
+            status,
+            content_type,
+            body,
+        }
     }
 
     /// Sends a JSON-typed body over a plain TCP connection, writing it on another thread
@@ -691,7 +815,8 @@ impl Server {
     /// all of it and close the connection; this still sees that answer.
     fn request_over_tcp(&self, method: &str, path: &str, body: Vec<u8>) -> Response {
         let addr = self.base_url.strip_prefix("http://").unwrap().to_owned();
-        let mut stream = TcpStream::connect(&addr).unwrap_or_else(|e| panic!("connect to {addr}: {e}"));
+        let mut stream =
+            TcpStream::connect(&addr).unwrap_or_else(|e| panic!("connect to {addr}: {e}"));
         stream.set_read_timeout(Some(REQUEST_TIMEOUT)).unwrap();
         stream.set_write_timeout(Some(REQUEST_TIMEOUT)).unwrap();
         let head = format!(
@@ -702,7 +827,9 @@ impl Server {
         let mut writer = stream.try_clone().unwrap();
         let sender = std::thread::spawn(move || {
             // The server may stop reading early; write errors are expected then.
-            let _ = writer.write_all(head.as_bytes()).and_then(|_| writer.write_all(&body));
+            let _ = writer
+                .write_all(head.as_bytes())
+                .and_then(|_| writer.write_all(&body));
         });
         let mut raw = Vec::new();
         let mut buf = [0u8; 64 * 1024];
@@ -718,28 +845,49 @@ impl Server {
         let _ = stream.shutdown(std::net::Shutdown::Both);
         let _ = sender.join();
         parse_response(&raw).unwrap_or_else(|| {
-            panic!("request to {path}: malformed response {:?}", String::from_utf8_lossy(&raw))
+            panic!(
+                "request to {path}: malformed response {:?}",
+                String::from_utf8_lossy(&raw)
+            )
         })
     }
 
     /// Sends `method path` with `body` and the given `Content-Type`, optionally with chunked
     /// transfer encoding instead of a `Content-Length`.
-    pub fn request_with(&self, method: &str, path: &str, content_type: &str, body: &[u8], chunked: bool) -> Response {
+    pub fn request_with(
+        &self,
+        method: &str,
+        path: &str,
+        content_type: &str,
+        body: &[u8],
+        chunked: bool,
+    ) -> Response {
         let method = reqwest::Method::from_bytes(method.as_bytes()).expect("bad method");
-        let req = self.client.request(method, self.url(path)).header("Content-Type", content_type);
+        let req = self
+            .client
+            .request(method, self.url(path))
+            .header("Content-Type", content_type);
         let req = if chunked {
-            req.body(reqwest::blocking::Body::new(std::io::Cursor::new(body.to_vec())))
+            req.body(reqwest::blocking::Body::new(std::io::Cursor::new(
+                body.to_vec(),
+            )))
         } else {
             req.body(body.to_vec())
         };
-        let res = req.send().unwrap_or_else(|e| panic!("request to {path} failed: {e}"));
+        let res = req
+            .send()
+            .unwrap_or_else(|e| panic!("request to {path} failed: {e}"));
         let status = res.status().as_u16();
         let content_type = res
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
             .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned());
         let body = res.bytes().expect("failed to read response body").to_vec();
-        Response { status, content_type, body }
+        Response {
+            status,
+            content_type,
+            body,
+        }
     }
 
     /// Sends `method path` with a raw text body (which need not be valid JSON).
@@ -773,7 +921,10 @@ impl Server {
     /// Creates a plan named `name` and returns its id.
     pub fn plan_id(&self, name: &str) -> String {
         let plan = self.create_plan(&json!({ "name": name }));
-        plan["id"].as_str().expect("plan id is not a string").to_owned()
+        plan["id"]
+            .as_str()
+            .expect("plan id is not a string")
+            .to_owned()
     }
 }
 
@@ -813,7 +964,9 @@ impl Server {
     /// `GET path`, asserting `200` and a JSON array; returns its items.
     pub fn list(&self, path: &str) -> Vec<Value> {
         let body = self.get_json(path);
-        body.as_array().unwrap_or_else(|| panic!("GET {path} did not return an array: {body}")).clone()
+        body.as_array()
+            .unwrap_or_else(|| panic!("GET {path} did not return an array: {body}"))
+            .clone()
     }
 
     /// Creates an account in `plan` from `body`, asserting success.
@@ -839,12 +992,18 @@ impl Server {
 
     /// Creates a category group named `name` in `plan`, asserting success.
     pub fn create_group(&self, plan: &str, name: &str) -> Value {
-        self.create(&format!("/plans/{plan}/category_groups"), &json!({ "name": name }))
+        self.create(
+            &format!("/plans/{plan}/category_groups"),
+            &json!({ "name": name }),
+        )
     }
 
     /// Creates a category named `name` at the end of group `group_id`, asserting success.
     pub fn create_category(&self, plan: &str, group_id: &str, name: &str) -> Value {
-        self.create(&format!("/plans/{plan}/categories"), &json!({ "group_id": group_id, "name": name }))
+        self.create(
+            &format!("/plans/{plan}/categories"),
+            &json!({ "group_id": group_id, "name": name }),
+        )
     }
 
     /// `GET /plans/{plan}/accounts`.
@@ -907,9 +1066,14 @@ pub fn names_of(list: &[Value]) -> Vec<String> {
 
 /// Asserts that `obj` is an object with every field in `fields` present (possibly `null`).
 pub fn assert_fields(obj: &Value, fields: &[&str], what: &str) {
-    let map = obj.as_object().unwrap_or_else(|| panic!("{what}: not an object: {obj}"));
+    let map = obj
+        .as_object()
+        .unwrap_or_else(|| panic!("{what}: not an object: {obj}"));
     for field in fields {
-        assert!(map.contains_key(*field), "{what}: lacks field `{field}`: {obj}");
+        assert!(
+            map.contains_key(*field),
+            "{what}: lacks field `{field}`: {obj}"
+        );
     }
 }
 
@@ -982,12 +1146,21 @@ pub fn assert_matches(actual: &Value, expected: &Value, what: &str) {
                 let Some(arr) = actual.as_array() else {
                     panic!("{what}: {at} is {actual}, expected an array\nwhole: {whole}");
                 };
-                assert_eq!(arr.len(), items.len(), "{what}: {at} has {} items, expected {}\nwhole: {whole}", arr.len(), items.len());
+                assert_eq!(
+                    arr.len(),
+                    items.len(),
+                    "{what}: {at} has {} items, expected {}\nwhole: {whole}",
+                    arr.len(),
+                    items.len()
+                );
                 for (i, (got, want)) in arr.iter().zip(items).enumerate() {
                     walk(got, want, &format!("{at}[{i}]"), what, whole);
                 }
             }
-            _ => assert!(actual == expected, "{what}: {at} is {actual}, expected {expected}\nwhole: {whole}"),
+            _ => assert!(
+                actual == expected,
+                "{what}: {at} is {actual}, expected {expected}\nwhole: {whole}"
+            ),
         }
     }
     walk(actual, expected, "body", what, actual);
@@ -1067,8 +1240,15 @@ impl Server {
     /// The account's `(balance, cleared_balance, uncleared_balance)`.
     pub fn balances(&self, plan: &str, id: &str) -> (i64, i64, i64) {
         let a = self.account(plan, id);
-        let get = |f: &str| a[f].as_i64().unwrap_or_else(|| panic!("`{f}` isn't an integer: {a}"));
-        (get("balance"), get("cleared_balance"), get("uncleared_balance"))
+        let get = |f: &str| {
+            a[f].as_i64()
+                .unwrap_or_else(|| panic!("`{f}` isn't an integer: {a}"))
+        };
+        (
+            get("balance"),
+            get("cleared_balance"),
+            get("uncleared_balance"),
+        )
     }
 
     /// Everything the plan's list endpoints return, to compare before and after.
@@ -1091,7 +1271,10 @@ pub struct Acct {
 
 impl Acct {
     pub fn from(account: &Value) -> Acct {
-        Acct { id: id_of(account), payee: str_field(account, "transfer_payee_id") }
+        Acct {
+            id: id_of(account),
+            payee: str_field(account, "transfer_payee_id"),
+        }
     }
 }
 
@@ -1183,8 +1366,14 @@ pub const MONTH_FIELDS: [&str; 10] = [
 ];
 
 /// Every field a category's month entry has (11.2's example).
-pub const MONTH_ENTRY_FIELDS: [&str; 6] =
-    ["category_id", "assigned", "activity", "available", "cash_overspending", "credit_overspending"];
+pub const MONTH_ENTRY_FIELDS: [&str; 6] = [
+    "category_id",
+    "assigned",
+    "activity",
+    "available",
+    "cash_overspending",
+    "credit_overspending",
+];
 
 /// `/plans/{plan}/months/{month}`.
 pub fn month_path(plan: &str, month: &str) -> String {
@@ -1197,7 +1386,13 @@ pub fn entry_path(plan: &str, month: &str, category: &str) -> String {
 }
 
 /// The month entry (11.3) of a category with no spending in credit accounts.
-pub fn entry(category: &str, assigned: i64, activity: i64, available: i64, cash_overspending: i64) -> Value {
+pub fn entry(
+    category: &str,
+    assigned: i64,
+    activity: i64,
+    available: i64,
+    cash_overspending: i64,
+) -> Value {
     json!({"category_id": category, "assigned": assigned, "activity": activity, "available": available,
            "cash_overspending": cash_overspending, "credit_overspending": 0})
 }
@@ -1215,7 +1410,10 @@ impl Server {
 
     /// `PATCH` a category's `assigned` for a month, asserting `200`; returns the entry.
     pub fn assign(&self, plan: &str, month: &str, category: &str, assigned: i64) -> Value {
-        self.patch_ok(&entry_path(plan, month, category), &json!({ "assigned": assigned }))
+        self.patch_ok(
+            &entry_path(plan, month, category),
+            &json!({ "assigned": assigned }),
+        )
     }
 }
 
@@ -1250,11 +1448,28 @@ impl CashBudget {
         let group = id_of(&server.create_group(&plan, "Everyday"));
         let groceries = id_of(&server.create_category(&plan, &group, "Groceries"));
         let household = id_of(&server.create_category(&plan, &group, "Household"));
-        CashBudget { plan, checking, savings, wallet, house, mortgage, group, groceries, household }
+        CashBudget {
+            plan,
+            checking,
+            savings,
+            wallet,
+            house,
+            mortgage,
+            group,
+            groceries,
+            household,
+        }
     }
 
     /// Creates a transaction of `amount` in `account` on `date` with `category`; returns it.
-    pub fn txn(&self, server: &Server, account: &Acct, date: &str, amount: i64, category: &str) -> Value {
+    pub fn txn(
+        &self,
+        server: &Server,
+        account: &Acct,
+        date: &str,
+        amount: i64,
+        category: &str,
+    ) -> Value {
         server.create_transaction(
             &self.plan,
             &json!({"account_id": account.id, "date": date, "amount": amount, "category_id": category}),
@@ -1302,13 +1517,23 @@ pub fn zero_entry(category: &str) -> Value {
 /// + `income` + `cash_advances` - `cash_overspending_last_month` - `assigned`
 /// - `assigned_in_future`, with `assigned_in_future` never negative.
 pub fn assert_month_identity(m: &Value) {
-    let f = |k: &str| m[k].as_i64().unwrap_or_else(|| panic!("`{k}` isn't an integer: {m}"));
+    let f = |k: &str| {
+        m[k].as_i64()
+            .unwrap_or_else(|| panic!("`{k}` isn't an integer: {m}"))
+    };
     let expected = f("left_over_from_last_month") + f("income") + f("cash_advances")
         - f("cash_overspending_last_month")
         - f("assigned")
         - f("assigned_in_future");
-    assert_eq!(f("ready_to_assign"), expected, "11.7's identity doesn't hold: {m}");
-    assert!(f("assigned_in_future") >= 0, "negative assigned_in_future: {m}");
+    assert_eq!(
+        f("ready_to_assign"),
+        expected,
+        "11.7's identity doesn't hold: {m}"
+    );
+    assert!(
+        f("assigned_in_future") >= 0,
+        "negative assigned_in_future: {m}"
+    );
 }
 
 /// A credit account's id, transfer payee and payment category.
@@ -1330,7 +1555,10 @@ impl Card {
 
     /// The account and its transfer payee.
     pub fn acct(&self) -> Acct {
-        Acct { id: self.id.clone(), payee: self.payee.clone() }
+        Acct {
+            id: self.id.clone(),
+            payee: self.payee.clone(),
+        }
     }
 }
 
@@ -1395,7 +1623,14 @@ impl CreditBudget {
     }
 
     /// Creates a transaction of `amount` in `account` on `date` with `category`; returns it.
-    pub fn txn(&self, server: &Server, account: &Acct, date: &str, amount: i64, category: &str) -> Value {
+    pub fn txn(
+        &self,
+        server: &Server,
+        account: &Acct,
+        date: &str,
+        amount: i64,
+        category: &str,
+    ) -> Value {
         server.create_transaction(
             &self.plan,
             &json!({"account_id": account.id, "date": date, "amount": amount, "category_id": category}),
@@ -1404,7 +1639,14 @@ impl CreditBudget {
 
     /// Creates a transfer between two on-budget accounts, entered in `from` with `to`'s
     /// transfer payee; `amount` is `from`'s half. Returns `from`'s half.
-    pub fn transfer(&self, server: &Server, from: &Acct, to: &Acct, date: &str, amount: i64) -> Value {
+    pub fn transfer(
+        &self,
+        server: &Server,
+        from: &Acct,
+        to: &Acct,
+        date: &str,
+        amount: i64,
+    ) -> Value {
         server.create_transaction(
             &self.plan,
             &json!({"account_id": from.id, "date": date, "amount": amount, "payee_id": to.payee}),
@@ -1431,11 +1673,19 @@ impl CreditBudget {
     /// the month satisfies 11.7's identity. Returns the month.
     pub fn check(&self, server: &Server, month: &str, entries: [Value; 4], what: &str) -> Value {
         let got = self.month(server, month);
-        assert_matches(&got, &json!({ "categories": entries }), &format!("{what}: {month}"));
+        assert_matches(
+            &got,
+            &json!({ "categories": entries }),
+            &format!("{what}: {month}"),
+        );
         assert_month_identity(&got);
         for e in &entries {
             let category = e["category_id"].as_str().unwrap();
-            assert_matches(&self.entry(server, month, category), e, &format!("{what}: GET {month} entry"));
+            assert_matches(
+                &self.entry(server, month, category),
+                e,
+                &format!("{what}: GET {month} entry"),
+            );
         }
         got
     }
