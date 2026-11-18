@@ -602,11 +602,10 @@ pub fn read_response(stream: &mut TcpStream) -> Response {
     let mut raw = Vec::new();
     let mut buf = [0u8; 16 * 1024];
     loop {
-        if framed(&raw) {
-            if let Some(res) = parse_response(&raw) {
+        if framed(&raw)
+            && let Some(res) = parse_response(&raw) {
                 return res;
             }
-        }
         match stream.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => raw.extend_from_slice(&buf[..n]),
