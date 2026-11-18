@@ -40,14 +40,20 @@ enum StdinKind {
 /// `/dev/null`, as `Server::start` does.
 pub struct Launch {
     exit_on_stdin_eof: Option<OsString>,
+    env: Vec<(OsString, OsString)>,
     stdin: StdinKind,
     hold_output: bool,
 }
 
 impl Default for Launch {
     fn default() -> Launch {
-        Launch { exit_on_stdin_eof: None, stdin: StdinKind::Null, hold_output: false }
+        Launch { exit_on_stdin_eof: None, env: Vec::new(), stdin: StdinKind::Null, hold_output: false }
     }
+}
+
+/// The server binary: `MYBUDGET_SERVER_BIN`, set by `scripts/test.sh`.
+pub fn server_bin() -> String {
+    std::env::var("MYBUDGET_SERVER_BIN").expect("MYBUDGET_SERVER_BIN is not set; run the suite with scripts/test.sh")
 }
 
 impl Launch {
@@ -58,6 +64,13 @@ impl Launch {
     /// Sets `MYBUDGET_EXIT_ON_STDIN_EOF` to `value` (which need not be Unicode).
     pub fn exit_on_stdin_eof(mut self, value: impl AsRef<OsStr>) -> Launch {
         self.exit_on_stdin_eof = Some(value.as_ref().to_owned());
+        self
+    }
+
+    /// Sets another environment variable. `MYBUDGET_ADDR` and `MYBUDGET_EXIT_ON_STDIN_EOF`
+    /// are set as above, whatever this says.
+    pub fn env(mut self, name: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Launch {
+        self.env.push((name.as_ref().to_owned(), value.as_ref().to_owned()));
         self
     }
 
@@ -83,9 +96,9 @@ impl Launch {
     /// Starts the binary named by `MYBUDGET_SERVER_BIN` (set by `scripts/test.sh`), without
     /// waiting for it to listen.
     pub fn spawn(self) -> Process {
-        let bin = std::env::var("MYBUDGET_SERVER_BIN")
-            .expect("MYBUDGET_SERVER_BIN is not set; run the suite with scripts/test.sh");
+        let bin = server_bin();
         let mut cmd = Command::new(&bin);
+        cmd.envs(self.env);
         cmd.env("MYBUDGET_ADDR", "127.0.0.1:0").stdout(Stdio::piped()).stderr(Stdio::piped());
         match self.exit_on_stdin_eof {
             Some(value) => cmd.env(EXIT_ON_STDIN_EOF, value),
