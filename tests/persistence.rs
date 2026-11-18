@@ -503,6 +503,25 @@ fn spec_15_5_a_plan_file_renamed_by_hand_is_still_served() {
 }
 
 #[test]
+fn spec_15_5_any_name_ending_in_lowercase_sqlite_is_a_plan_file() {
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    // Names that end in .sqlite, in lowercase, but that a server going by the file's
+    // extension, or by anything before the end, might not take for plan files.
+    let renamed = [".sqlite", "Upper.SQLITE.sqlite", "two.dots.sqlite", " .sqlite", "no-stem..sqlite"];
+    let names = ["Household", "Garden", "Bills", "Rent", "Car"];
+    let plans: Vec<String> = names.iter().map(|n| build_rich_plan(&s, n)).collect();
+    let before = s.everything(&rich_months());
+    s.kill();
+    for (name, file) in names.iter().zip(renamed) {
+        fs::rename(dir.file(&format!("{name}.sqlite")), dir.file(file)).unwrap();
+    }
+    s.restart();
+    assert_eq!(ids_of(&s.list("/plans")), plans, "plans after renaming their files {renamed:?}");
+    assert_same_data(&s.everything(&rich_months()), &before, "after renaming the files by hand");
+}
+
+#[test]
 fn spec_15_5_files_not_ending_in_sqlite_are_ignored() {
     let dir = DataDir::new();
     let mut s = dir.start();
@@ -526,6 +545,158 @@ fn spec_15_5_files_not_ending_in_sqlite_are_ignored() {
         assert_eq!(&read_bytes(dir.file(name)), was, "{name} was changed");
     }
     assert_eq!(read_bytes(dir.file("notes.txt")), b"some notes", "notes.txt was changed");
+}
+
+/// `name`, which ends in `.sqlite`, with that ending written `ending` instead.
+fn with_ending(name: &str, ending: &str) -> String {
+    format!("{}{ending}", name.strip_suffix(".sqlite").expect("a name ending in .sqlite"))
+}
+
+/// The bytes of each of `names` in `dir`.
+fn contents_of(dir: &DataDir, names: &[String]) -> Vec<Vec<u8>> {
+    names.iter().map(|n| read_bytes(dir.file(n))).collect()
+}
+
+/// Asserts that each of `names` in `dir` still holds the bytes in `was`.
+fn assert_unchanged(dir: &DataDir, names: &[String], was: &[Vec<u8>], what: &str) {
+    for (name, bytes) in names.iter().zip(was) {
+        assert_eq!(&read_bytes(dir.file(name)), bytes, "{what}: {name} was changed");
+    }
+}
+
+#[test]
+fn spec_15_5_files_ending_in_sqlite_in_another_case_are_ignored() {
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    build_rich_plan(&s, "Household");
+    let before = s.everything(&rich_months());
+    s.kill();
+    // Copies of the plan's file whose names end in .sqlite in other cases: if any of them
+    // were read, the plan would be in two files and skipped (15.7). Each has its own stem,
+    // so that no two of them clash on a file system that ignores case.
+    let original = dir.file("Household.sqlite");
+    let copies: Vec<String> = ["Upper.SQLITE", "Title.Sqlite", "Camel.SQLite", "Mixed.sQlItE", "Last.sqlitE"]
+        .iter()
+        .map(|n| n.to_string())
+        .collect();
+    for name in &copies {
+        copy_file(&original, dir.file(name));
+    }
+    let was = contents_of(&dir, &copies);
+    s.restart();
+    assert_same_data(&s.everything(&rich_months()), &before, "with copies ending .SQLITE and the like beside it");
+    assert_unchanged(&dir, &copies, &was, "while the server runs");
+    // Changes to the plan go to its own file, not to the copies.
+    let plan = id_of(&s.list("/plans")[0]);
+    s.patch_ok(&format!("/plans/{plan}"), &json!({"currency_code": "EUR"}));
+    let after = s.everything(&rich_months());
+    s.restart();
+    assert_same_data(&s.everything(&rich_months()), &after, "after a change and a restart");
+    s.kill();
+    assert_unchanged(&dir, &copies, &was, "after a change and a restart");
+}
+
+#[test]
+fn spec_15_5_a_plan_whose_file_ends_in_sqlite_in_another_case_is_not_served() {
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    let household = build_rich_plan(&s, "Household");
+    let household_before = s.plan_everything(&household, &rich_months());
+    let garden = s.plan_id("Garden");
+    s.kill();
+    for ending in [".SQLITE", ".Sqlite", ".sqlitE"] {
+        let name = with_ending("Household.sqlite", ending);
+        let what = format!("with Household's file renamed {name}");
+        fs::rename(dir.file("Household.sqlite"), dir.file(&name)).unwrap();
+        assert!(dir.names().contains(&name), "test premise: renaming the file didn't give {name}: {:?}", dir.names());
+        let was = contents_of(&dir, &[name.clone()]);
+        s.restart();
+        assert_eq!(ids_of(&s.list("/plans")), vec![garden.clone()], "{what}: plans");
+        assert_error(&s.get(&format!("/plans/{household}")), 404, &format!("{what}: GET Household's plan"));
+        assert_unchanged(&dir, &[name.clone()], &was, &what);
+        s.kill();
+        assert_unchanged(&dir, &[name.clone()], &was, &format!("{what}, after the server stopped"));
+        // Given its name back, the file is served as it was.
+        fs::rename(dir.file(&name), dir.file("Household.sqlite")).unwrap();
+        assert!(dir.names().contains(&"Household.sqlite".to_owned()), "test premise: renaming {name} back failed");
+        s.restart();
+        assert_eq!(ids_of(&s.list("/plans")), vec![household.clone(), garden.clone()], "{what}, then back: plans");
+        assert_same_data(
+            &s.plan_everything(&household, &rich_months()),
+            &household_before,
+            &format!("{what}, then back: Household"),
+        );
+        s.kill();
+    }
+}
+
+#[test]
+fn spec_15_5_a_name_ending_in_sqlite_in_another_case_can_still_clash() {
+    let dir = DataDir::new();
+    // Put there before the server first starts.
+    fs::write(dir.file("Household.SQLITE"), b"somebody else's file").unwrap();
+    plant_sqlite(dir.file("Home.Sqlite"), "CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('keep me');");
+    let planted = ["Household.SQLITE".to_owned(), "Home.Sqlite".to_owned()];
+    let was = contents_of(&dir, &planted);
+    let mut s = dir.start();
+    let plan = s.plan_id("Household");
+    let ignores_case = same_file_name("Household.sqlite", "Household.SQLITE");
+    let file = |safe: &str| if ignores_case { suffixed(safe, &plan) } else { format!("{safe}.sqlite") };
+    dir.assert_files(&[&file("Household")], "after making a plan named Household beside Household.SQLITE");
+    s.patch_ok(&format!("/plans/{plan}"), &json!({"name": "Home"}));
+    dir.assert_files(&[&file("Home")], "after renaming the plan to Home beside Home.Sqlite");
+    assert_unchanged(&dir, &planted, &was, "after making and renaming the plan");
+    s.restart();
+    assert_eq!(ids_of(&s.list("/plans")), vec![plan.clone()], "plans after a restart");
+    assert_eq!(s.get_json(&format!("/plans/{plan}"))["name"], "Home", "the plan after a restart");
+    dir.assert_files(&[&file("Home")], "after a restart");
+    assert_unchanged(&dir, &planted, &was, "after a restart");
+}
+
+#[test]
+fn spec_15_5_names_ending_in_sqlite_in_another_case_count_at_each_step_of_the_suffixes() {
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    let plan = build_rich_plan(&s, "Household");
+    s.kill();
+    // Put there while the server was stopped: for Bills, the name with 8 characters of the
+    // plan's id is taken too, and for Rent, every name the plan's file could have.
+    let planted = [
+        with_ending("Bills.sqlite", ".SQLITE"),
+        with_ending(&suffixed("Bills", &plan), ".SQLITE"),
+        with_ending("Rent.sqlite", ".SQLITE"),
+        with_ending(&suffixed("Rent", &plan), ".Sqlite"),
+        with_ending(&fully_suffixed("Rent", &plan), ".sQLite"),
+    ];
+    for name in &planted {
+        fs::write(dir.file(name), b"somebody else's file").unwrap();
+    }
+    let was = contents_of(&dir, &planted);
+    s.restart();
+    let ignores_case = same_file_name("Bills.sqlite", "Bills.SQLITE");
+    let path = format!("/plans/{plan}");
+
+    assert_status(&s.patch(&path, &json!({"name": "Bills"})), 200, "PATCH the plan's name to Bills");
+    let bills_file = if ignores_case { fully_suffixed("Bills", &plan) } else { "Bills.sqlite".to_owned() };
+    dir.assert_files(&[&bills_file], "after renaming the plan to Bills");
+    assert_unchanged(&dir, &planted, &was, "after renaming the plan to Bills");
+
+    let before = s.everything(&rich_months());
+    let names = dir.names();
+    let res = s.patch(&path, &json!({"name": "Rent"}));
+    if ignores_case {
+        assert_error(&res, 500, "PATCH the plan's name to Rent on a file system that ignores case");
+        assert_same_data(&s.everything(&rich_months()), &before, "after the refused rename to Rent");
+        assert_eq!(dir.names(), names, "after the refused rename to Rent: the data directory changed");
+    } else {
+        assert_status(&res, 200, "PATCH the plan's name to Rent on a file system where case matters");
+        dir.assert_files(&["Rent.sqlite"], "after renaming the plan to Rent");
+    }
+    assert_unchanged(&dir, &planted, &was, "after the rename to Rent");
+    let after = s.everything(&rich_months());
+    s.restart();
+    assert_same_data(&s.everything(&rich_months()), &after, "after a restart");
+    assert_unchanged(&dir, &planted, &was, "after a restart");
 }
 
 #[test]
@@ -612,7 +783,8 @@ fn spec_15_5_acknowledged_changes_survive_a_kill_in_the_middle_of_writes() {
     let name = server.get_json(&format!("/plans/{other}"))["name"].as_str().unwrap().to_owned();
     assert!(name == last || Some(&name) == in_flight.as_ref(), "the plan is named {name:?}; the last acknowledged name was {last:?}");
     assert_eq!(server.list("/plans").len(), 2, "plans after the kill");
-    dir.assert_no_leftovers("after the restart's first requests");
+    // Files left beside the plans' files after such a kill are 15.6's, checked in
+    // spec_15_6_nothing_is_left_beside_plan_files_after_a_kill_during_saves.
 }
 
 #[test]

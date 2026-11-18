@@ -106,6 +106,58 @@ fn spec_15_6_a_plan_file_copied_between_requests_is_complete_on_its_own() {
     check("Home.sqlite", "after DELETE a transaction");
 }
 
+#[test]
+fn spec_15_6_nothing_is_left_beside_plan_files_after_a_kill_during_saves() {
+    let dir = DataDir::new();
+    let mut server = dir.start();
+    let b = Budget::new(&server);
+    let other = server.plan_id("Other");
+    // Each round kills the server at a different point while it saves changes to both
+    // plans, starts it again, and checks the directory once the first requests are done.
+    for round in 0..40u64 {
+        let remote = server.remote();
+        std::thread::scope(|scope| {
+            for t in 0..3i64 {
+                let (remote, b) = (&remote, &b);
+                scope.spawn(move || {
+                    for i in 0i64.. {
+                        let body = match (t + i) % 3 {
+                            0 => json!({"account_id": b.checking.id, "date": "2026-10-05", "amount": -(i + 1),
+                                        "category_id": b.groceries, "memo": format!("round {round}, thread {t}, {i}")}),
+                            1 => json!({"account_id": b.checking.id, "date": "2026-10-06", "amount": -(i + 1),
+                                        "payee_id": b.savings.payee}),
+                            _ => json!({"account_id": b.wallet.id, "date": "2026-10-07", "amount": -2 * (i + 1),
+                                        "subtransactions": [{"amount": -(i + 1), "category_id": b.groceries},
+                                                            {"amount": -(i + 1), "category_id": b.household}]}),
+                        };
+                        match remote.try_request("POST", &b.path("/transactions"), Some(&body)) {
+                            Ok(res) => assert_eq!(res.status, 201, "POST {body}: {}", res.text()),
+                            Err(_) => return,
+                        }
+                    }
+                });
+            }
+            let (remote, other) = (&remote, &other);
+            scope.spawn(move || {
+                for i in 0i64.. {
+                    let body = json!({"currency_code": if i % 2 == 0 { "EUR" } else { "USD" }});
+                    match remote.try_request("PATCH", &format!("/plans/{other}"), Some(&body)) {
+                        Ok(res) => assert_eq!(res.status, 200, "PATCH {body}: {}", res.text()),
+                        Err(_) => return,
+                    }
+                }
+            });
+            std::thread::sleep(Duration::from_millis(30 + 3 * round));
+            server.kill();
+        });
+        server.restart();
+        assert_eq!(server.list("/plans").len(), 2, "plans after kill {round} and a restart");
+        server.transactions(&b.plan);
+        server.get_json(&format!("/plans/{other}"));
+        dir.assert_no_leftovers(&format!("after kill {round}, a restart and the first requests"));
+    }
+}
+
 // ---- 15.7 ----
 
 #[test]
