@@ -5,7 +5,8 @@ use std::ffi::OsStr;
 use std::fs;
 use std::net::TcpListener;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use mybudget_testsuite::*;
 
@@ -153,9 +154,15 @@ fn spec_15_6_nothing_is_left_beside_plan_files_after_a_kill_during_saves() {
     let other = server.plan_id("Other");
     // Each round kills the server at a different point while it saves changes to both
     // plans, starts it again, and checks the directory once the first requests are done.
+    // The kill comes a varying few milliseconds after the round's first saves are
+    // acknowledged, so it lands while saves go on however busy the machine is. (Kills
+    // made later in longer rounds found a journal on disk no more often.)
+    let saved = AtomicUsize::new(0);
     for round in 0..40u64 {
         let remote = server.remote();
+        saved.store(0, Ordering::SeqCst);
         std::thread::scope(|scope| {
+            let saved = &saved;
             for t in 0..3i64 {
                 let (remote, b) = (&remote, &b);
                 scope.spawn(move || {
@@ -173,6 +180,7 @@ fn spec_15_6_nothing_is_left_beside_plan_files_after_a_kill_during_saves() {
                             Ok(res) => assert_eq!(res.status, 201, "POST {body}: {}", res.text()),
                             Err(_) => return,
                         }
+                        saved.fetch_add(1, Ordering::SeqCst);
                     }
                 });
             }
@@ -184,9 +192,16 @@ fn spec_15_6_nothing_is_left_beside_plan_files_after_a_kill_during_saves() {
                         Ok(res) => assert_eq!(res.status, 200, "PATCH {body}: {}", res.text()),
                         Err(_) => return,
                     }
+                    saved.fetch_add(1, Ordering::SeqCst);
                 }
             });
-            std::thread::sleep(Duration::from_millis(30 + 3 * round));
+            // Bounded, so a server that stops answering still gets killed and the
+            // threads' failures are reported.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while saved.load(Ordering::SeqCst) < 4 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::thread::sleep(Duration::from_millis(2 * (round % 10)));
             server.kill();
         });
         server.restart();

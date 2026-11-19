@@ -760,44 +760,56 @@ fn spec_12_5_edited_plans_match_the_model() {
 /// How often the persistent run kills and restarts its server.
 const RESTART_EVERY: usize = 30;
 
+/// The persistent run for one seed (see the test below).
+fn edit_with_restarts(seed: u64) {
+    let months: Vec<String> = (0..CHECKED_MONTHS).map(month_name).collect();
+    let dir = DataDir::new();
+    let mut edits = Edits::new(dir.start(), seed);
+    let mut restarts = 0;
+    for step in 1..=STEPS {
+        edits.step();
+        if step % RESTART_EVERY == 0 {
+            let before = edits.server.everything(&months);
+            edits.server.restart();
+            restarts += 1;
+            let what = format!("seed {seed:#x}, restart {restarts}, after {step} edits");
+            assert_same_data(&edits.server.everything(&months), &before, &what);
+        }
+        if CHECKPOINTS.contains(&step) {
+            let server = &edits.server;
+            let expected = model(server, &edits);
+            assert!(
+                server.transactions(&edits.plan).len() >= 15,
+                "seed {seed:#x}: too few transactions after {step} edits"
+            );
+            for want in expected.months {
+                let month = want["month"].as_str().unwrap().to_owned();
+                let got = server.month(&edits.plan, &month);
+                assert_matches(
+                    &got,
+                    &want,
+                    &format!("seed {seed:#x}, after {step} edits and {restarts} restarts, {month}"),
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn spec_15_5_edited_plans_survive_kills_and_go_on_matching_the_model() {
     // The same random edits on a server with MYBUDGET_DATA set, killed and started again
     // every RESTART_EVERY edits. Each restart must serve exactly what was served before
-    // it, and the plan must still match the model at the checkpoints.
-    let months: Vec<String> = (0..CHECKED_MONTHS).map(month_name).collect();
-    for seed in &SEEDS[..2] {
-        let dir = DataDir::new();
-        let mut edits = Edits::new(dir.start(), *seed);
-        let mut restarts = 0;
-        for step in 1..=STEPS {
-            edits.step();
-            if step % RESTART_EVERY == 0 {
-                let before = edits.server.everything(&months);
-                edits.server.restart();
-                restarts += 1;
-                let what = format!("seed {seed:#x}, restart {restarts}, after {step} edits");
-                assert_same_data(&edits.server.everything(&months), &before, &what);
-            }
-            if CHECKPOINTS.contains(&step) {
-                let server = &edits.server;
-                let expected = model(server, &edits);
-                assert!(
-                    server.transactions(&edits.plan).len() >= 15,
-                    "seed {seed:#x}: too few transactions after {step} edits"
-                );
-                for want in expected.months {
-                    let month = want["month"].as_str().unwrap().to_owned();
-                    let got = server.month(&edits.plan, &month);
-                    assert_matches(
-                        &got,
-                        &want,
-                        &format!(
-                            "seed {seed:#x}, after {step} edits and {restarts} restarts, {month}"
-                        ),
-                    );
-                }
-            }
+    // it, and the plan must still match the model at the checkpoints. Each seed has its
+    // own data directory and server, so the seeds run side by side: most of the time is
+    // spent waiting for responses, one request at a time.
+    let runs: Vec<_> = SEEDS[..2]
+        .iter()
+        .map(|&seed| std::thread::spawn(move || edit_with_restarts(seed)))
+        .collect();
+    let results: Vec<_> = runs.into_iter().map(|run| run.join()).collect();
+    for result in results {
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
         }
     }
 }

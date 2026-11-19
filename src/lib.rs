@@ -18,7 +18,10 @@ pub use rusqlite;
 mod persist;
 pub use persist::*;
 
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long `Launch::start` waits for 1.3's line. The spec gives no limit, and the judge
+/// runs several tests at once, so this leaves room for a slow startup, such as one loading
+/// many plan files (section 15), on a busy machine.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The environment variable of SPEC 1.4.

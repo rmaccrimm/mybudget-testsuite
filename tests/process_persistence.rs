@@ -15,11 +15,15 @@ use mybudget_testsuite::*;
 /// How soon after its stdin reaches end of file the server must have exited (SPEC 1.4).
 const EXIT_WITHIN: Duration = Duration::from_secs(1);
 
-/// Enough plan files that loading them all takes well over a second here (about 1.5 ms
-/// each when this was written).
-const MANY_PLANS: usize = 2000;
+/// Enough plan files that loading them all takes well over a second, so a server that
+/// watches stdin only once they're loaded exits too late. Loading took about 2.4 ms a plan
+/// here on an idle machine (1,200 plans: about 2.9 s), and longer on a busy one. Creating
+/// them takes about as long as loading them, so this is no larger than it needs to be.
+const MANY_PLANS: usize = 1200;
 
-/// Fills `dir` with `MANY_PLANS` plans, each with an account, and stops the server.
+/// Fills `dir` with `MANY_PLANS` plans and stops the server. Plans with nothing in them
+/// load about as slowly as plans holding an account (each is a file to read), and cost
+/// half the requests to make.
 fn fill_with_plans(dir: &DataDir) {
     let mut s = dir.start();
     let remotes: Vec<_> = (0..4).map(|_| s.remote()).collect();
@@ -37,16 +41,6 @@ fn fill_with_plans(dir: &DataDir) {
                         )
                         .expect("POST /plans got no response");
                     assert_eq!(res.status, 201, "POST /plans: {}", res.text());
-                    let plan = str_field(&res.json(), "id").to_owned();
-                    let res = r
-                        .try_request(
-                            "POST",
-                            &format!("/plans/{plan}/accounts"),
-                            Some(&json!({"name": "Checking", "type": "checking",
-                                         "starting_balance": 1000, "starting_date": "2026-10-01"})),
-                        )
-                        .expect("POST accounts got no response");
-                    assert_eq!(res.status, 201, "POST accounts: {}", res.text());
                 }
             })
         })
@@ -61,12 +55,6 @@ fn fill_with_plans(dir: &DataDir) {
 fn spec_1_4_exits_within_one_second_when_stdin_closes_while_plan_files_load() {
     let dir = DataDir::new();
     fill_with_plans(&dir);
-    // How long loading takes, for the message below.
-    let started = Instant::now();
-    let s = dir.start();
-    let startup = started.elapsed();
-    drop(s);
-
     let mut process = dir.launch().exit_on_stdin_eof("1").stdin_pipe().spawn();
     let closed = Instant::now();
     process.close_stdin();
@@ -78,11 +66,19 @@ fn spec_1_4_exits_within_one_second_when_stdin_closes_while_plan_files_load() {
             Some(0),
             "stdin closed as the server started on {MANY_PLANS} plan files: exited with {status}"
         ),
-        None => panic!(
-            "stdin closed as the server started on {MANY_PLANS} plan files: still running \
-             {waited:?} later (starting on them takes {startup:?} here); stdout {:?}",
-            process.stdout_lines()
-        ),
+        None => {
+            let stdout = process.stdout_lines();
+            drop(process);
+            // How long loading takes, for the message: measured only now, as it's another
+            // whole startup.
+            let started = Instant::now();
+            drop(dir.start());
+            panic!(
+                "stdin closed as the server started on {MANY_PLANS} plan files: still running \
+                 {waited:?} later (starting on them takes {:?} here); stdout {stdout:?}",
+                started.elapsed()
+            )
+        }
     }
 }
 
