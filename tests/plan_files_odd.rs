@@ -151,6 +151,41 @@ fn spec_15_7_a_skipped_file_with_a_line_break_in_its_name_is_named_on_one_line()
 }
 
 #[test]
+fn spec_15_7_a_skip_report_stays_on_one_line_when_the_directory_has_a_line_break() {
+    // The report names the file; if it names it with the directory's path, that path's
+    // line break mustn't split the report either.
+    let scratch = Scratch::new();
+    let data = scratch.join("before-break\nafter-break");
+    let mut s = Launch::new().data(&data).start();
+    let household = build_rich_plan(&s, "Household");
+    let before = s.everything(&rich_months());
+    s.kill();
+    let junk = data.join("Junk.sqlite");
+    fs::write(&junk, b"not a plan file").unwrap();
+    s.restart();
+    assert_same_data(
+        &s.everything(&rich_months()),
+        &before,
+        "in a directory with a line break in its name, beside a skipped file",
+    );
+    assert_one_line_names(&s, &["Junk.sqlite"], "the skipped file Junk.sqlite");
+    let lines = s.process.stderr_lines();
+    assert!(
+        lines
+            .iter()
+            .all(|line| !line.contains("after-break") || line.contains("before-break")),
+        "a line on stderr holds only part of the directory's name, so a report was split: \
+         {lines:?}"
+    );
+    assert_eq!(
+        read_bytes(&junk),
+        b"not a plan file",
+        "Junk.sqlite was changed"
+    );
+    assert_eq!(ids_of(&s.list("/plans")), [household], "plans served");
+}
+
+#[test]
 fn spec_15_7_a_plan_file_the_server_cannot_read_is_skipped_and_left_alone() {
     let dir = DataDir::new();
     let mut s = dir.start();
