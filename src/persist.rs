@@ -292,6 +292,29 @@ pub fn set_user_version(path: impl AsRef<Path>, version: i64) {
     conn.close().expect("closing the connection");
 }
 
+/// Puts the SQLite file at `path` in WAL mode, which SQLite records in the file's header,
+/// leaving no `-wal` or `-shm` file beside it. Only while no server runs on it.
+pub fn set_wal_mode(path: impl AsRef<Path>) {
+    let path = path.as_ref();
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .unwrap_or_else(|e| panic!("opening {}: {e}", path.display()));
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
+        .unwrap_or_else(|e| panic!("putting {} in WAL mode: {e}", path.display()));
+    assert_eq!(mode, "wal", "{} isn't in WAL mode", path.display());
+    conn.close().expect("closing the connection");
+    for suffix in ["-wal", "-shm"] {
+        let mut beside = path.as_os_str().to_owned();
+        beside.push(suffix);
+        assert!(
+            !Path::new(&beside).exists(),
+            "SQLite left {} behind",
+            Path::new(&beside).display()
+        );
+    }
+}
+
 /// Makes a new SQLite database at `path` by running `sql`.
 pub fn plant_sqlite(path: impl AsRef<Path>, sql: &str) {
     let path = path.as_ref();
@@ -321,6 +344,56 @@ pub fn zero_all_but_the_first_page(path: impl AsRef<Path>) {
     );
     bytes[page..].fill(0);
     fs::write(path, bytes).unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
+}
+
+/// Zeroes the root page of every table in the SQLite file at `path` that has no row holding
+/// the text `keep`, and of every index on such a table. The tables holding `keep` (such as
+/// the one with the plan's name) can still be read; reading any other table fails. Returns
+/// how many tables were broken, which is 0 if every table holds `keep`.
+pub fn break_tables_without(path: impl AsRef<Path>, keep: &str) -> usize {
+    use rusqlite::types::Value as Sql;
+    let path = path.as_ref();
+    let db = open_copy(path);
+    let page_size: usize = db
+        .query_row("PRAGMA page_size", [], |row| row.get::<_, i64>(0))
+        .unwrap() as usize;
+    let mut stmt = db
+        .prepare("SELECT type, tbl_name, rootpage FROM sqlite_master WHERE rootpage > 0")
+        .unwrap();
+    let objects: Vec<(String, String, i64)> = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let holds_keep = |table: &str| {
+        let mut stmt = db
+            .prepare(&format!("SELECT * FROM \"{}\"", table.replace('"', "\"\"")))
+            .unwrap();
+        let columns = stmt.column_count();
+        let mut rows = stmt.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            for i in 0..columns {
+                if matches!(row.get::<_, Sql>(i).unwrap(), Sql::Text(t) if t == keep) {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+    let broken: Vec<&String> = objects
+        .iter()
+        .filter(|(ty, table, _)| ty == "table" && !holds_keep(table))
+        .map(|(_, table, _)| table)
+        .collect();
+    let mut bytes = read_bytes(path);
+    for (_, table, root) in &objects {
+        if broken.contains(&table) {
+            let start = (*root as usize - 1) * page_size;
+            bytes[start..start + page_size].fill(0);
+        }
+    }
+    fs::write(path, bytes).unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
+    broken.len()
 }
 
 /// Everything in the SQLite file at `path`, as text: its `user_version`, its schema, and
@@ -892,6 +965,54 @@ mod harness_checks {
                 row.get::<_, i64>(0)
             });
             assert!(read.is_err(), "table {table} was still readable: {read:?}");
+        }
+    }
+
+    #[test]
+    fn wal_mode_is_kept_in_the_header_alone() {
+        let scratch = Scratch::new();
+        let path = planted(&scratch);
+        let before = dump(&path);
+        assert_eq!(&read_bytes(&path)[18..20], [1, 1]);
+        set_wal_mode(&path);
+        assert_eq!(&read_bytes(&path)[18..20], [2, 2], "the header's WAL bytes");
+        assert_eq!(list_names(scratch.path()), vec!["db.sqlite"]);
+        assert_eq!(dump(&path), before);
+    }
+
+    #[test]
+    fn breaking_tables_leaves_only_those_holding_the_text() {
+        let scratch = Scratch::new();
+        let path = scratch.join("db.sqlite");
+        let mut sql = String::from(
+            "CREATE TABLE plan (id TEXT PRIMARY KEY, name TEXT);
+             INSERT INTO plan VALUES ('p1', 'Household');
+             CREATE TABLE item (id INTEGER PRIMARY KEY, name TEXT UNIQUE);
+             CREATE INDEX item_name ON item (name);
+             CREATE TABLE empty (x);",
+        );
+        for i in 0..500 {
+            sql += &format!(
+                "INSERT INTO item (name) VALUES ('item {i} {}');",
+                "x".repeat(50)
+            );
+        }
+        plant_sqlite(&path, &sql);
+        assert_eq!(break_tables_without(&path, "Household"), 2);
+        let db = open_copy(&path);
+        let name: String = db
+            .query_row("SELECT name FROM plan WHERE id = 'p1'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(name, "Household");
+        for query in [
+            "SELECT count(*) FROM item",
+            "SELECT count(*) FROM item WHERE name = 'item 3'",
+            "SELECT count(*) FROM empty",
+        ] {
+            let read = db.query_row(query, [], |row| row.get::<_, i64>(0));
+            assert!(read.is_err(), "{query} still worked: {read:?}");
         }
     }
 

@@ -4,6 +4,7 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::net::TcpListener;
+use std::path::Path;
 use std::time::Duration;
 
 use mybudget_testsuite::*;
@@ -202,6 +203,39 @@ fn spec_15_6_nothing_is_left_beside_plan_files_after_a_kill_during_saves() {
     }
 }
 
+#[test]
+fn spec_15_6_a_plan_file_left_in_wal_mode_has_nothing_beside_it_once_served() {
+    // Its file is a plan file the server can read, so the plan is served (15.5); between
+    // requests nothing may be left beside it.
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    let household = build_rich_plan(&s, "Household");
+    let before = s.everything(&rich_months());
+    s.kill();
+    set_wal_mode(dir.file("Household.sqlite"));
+    s.restart();
+    assert_same_data(
+        &s.everything(&rich_months()),
+        &before,
+        "with Household.sqlite in WAL mode",
+    );
+    dir.assert_no_leftovers("after startup and reading everything");
+    s.create_payee(&household, "Saved");
+    s.patch_ok(
+        &format!("/plans/{household}"),
+        &json!({"currency_code": "GBP"}),
+    );
+    dir.assert_no_leftovers("after changes");
+    let after = s.everything(&rich_months());
+    s.restart();
+    assert_same_data(
+        &s.everything(&rich_months()),
+        &after,
+        "after changes and a restart",
+    );
+    dir.assert_no_leftovers("after a restart");
+}
+
 // ---- 15.7 ----
 
 #[test]
@@ -364,6 +398,304 @@ fn spec_15_7_every_copy_of_a_plan_is_skipped() {
         &household_before,
         "Household with its copies gone",
     );
+}
+
+/// Breaks the plan file at `path` so that the row holding the plan's `name` can still be
+/// read but nothing else in the file can; if every table holds `name`, so that nothing past
+/// its first page can be read.
+fn break_past_the_plan_row(path: &Path, name: &str) {
+    if break_tables_without(path, name) == 0 {
+        zero_all_but_the_first_page(path);
+    }
+}
+
+/// Gives the file at `path` mode 000 and checks it can't be read; returns its bytes.
+fn lock(path: &Path) -> Vec<u8> {
+    let bytes = read_bytes(path);
+    chmod(path, 0o000);
+    assert!(
+        fs::read(path).is_err(),
+        "test premise: {} can still be read with mode 000 (running as root?)",
+        path.display()
+    );
+    bytes
+}
+
+/// Gives the file at `path` back mode 644 and checks it still holds `bytes`.
+fn unlock(path: &Path, bytes: &[u8]) {
+    chmod(path, 0o644);
+    assert!(
+        read_bytes(path) == bytes,
+        "{} was changed while it couldn't be read",
+        path.display()
+    );
+}
+
+#[test]
+fn spec_15_7_copies_skipped_for_another_reason_do_not_hide_the_plan() {
+    // Only files the server could otherwise use count as holding a plan, so copies that are
+    // newer than the server knows, can't be read, or can be read only up to the plan's own
+    // row never cause the original to be skipped.
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    let household = build_rich_plan(&s, "Household");
+    let garden = s.plan_id("Garden");
+    s.add_account(&garden, "Checking", "checking", 2000);
+    let before = s.everything(&rich_months());
+    s.kill();
+    let original = dir.file("Household.sqlite");
+    let copies = [
+        "Newer.sqlite",
+        "Far newer.sqlite",
+        "Broken.sqlite",
+        "Wrecked.sqlite",
+        "Locked.sqlite",
+    ];
+    for name in copies {
+        copy_file(&original, dir.file(name));
+    }
+    set_user_version(dir.file("Newer.sqlite"), 2);
+    set_user_version(dir.file("Far newer.sqlite"), 1000);
+    break_past_the_plan_row(&dir.file("Broken.sqlite"), "Household");
+    zero_all_but_the_first_page(dir.file("Wrecked.sqlite"));
+    let readable = &copies[..4];
+    let was = contents(&dir, readable);
+    let locked = lock(&dir.file("Locked.sqlite"));
+    s.restart();
+    assert_same_data(
+        &s.everything(&rich_months()),
+        &before,
+        "beside copies of Household.sqlite skipped for other reasons",
+    );
+    for name in copies {
+        assert_reported(&s, name);
+    }
+    assert_unchanged(&dir, readable, &was, "after startup");
+    // Changes to the plan are saved in its own file and kept; the copies are left alone.
+    s.create_payee(&household, "Saved");
+    s.patch_ok(
+        &format!("/plans/{household}"),
+        &json!({"currency_code": "GBP"}),
+    );
+    let after = s.everything(&rich_months());
+    s.restart();
+    assert_same_data(
+        &s.everything(&rich_months()),
+        &after,
+        "after changing Household and a restart",
+    );
+    assert_unchanged(
+        &dir,
+        readable,
+        &was,
+        "after changing Household and a restart",
+    );
+    s.kill();
+    unlock(&dir.file("Locked.sqlite"), &locked);
+}
+
+#[test]
+fn spec_15_7_a_copy_is_served_when_its_original_is_skipped_for_another_reason() {
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    let household = build_rich_plan(&s, "Household");
+    let garden = build_rich_plan(&s, "Garden");
+    let cottage = build_rich_plan(&s, "Cottage");
+    let before = s.everything(&rich_months());
+    s.kill();
+    for name in ["Household", "Garden", "Cottage"] {
+        copy_file(
+            dir.file(&format!("{name}.sqlite")),
+            dir.file(&format!("{name} copy.sqlite")),
+        );
+    }
+    // Each original is skipped for a different reason; each copy is the only file the
+    // server can use that holds its plan.
+    set_user_version(dir.file("Household.sqlite"), 2);
+    break_past_the_plan_row(&dir.file("Cottage.sqlite"), "Cottage");
+    let readable = ["Household.sqlite", "Cottage.sqlite"];
+    let was = contents(&dir, &readable);
+    let locked = lock(&dir.file("Garden.sqlite"));
+    s.restart();
+    assert_same_data(
+        &s.everything(&rich_months()),
+        &before,
+        "each plan served from its copy",
+    );
+    for name in ["Household.sqlite", "Garden.sqlite", "Cottage.sqlite"] {
+        assert_reported(&s, name);
+    }
+    assert_unchanged(&dir, &readable, &was, "after startup");
+    // Changes are saved in the copies, and kept; the originals are left alone.
+    for plan in [&household, &garden, &cottage] {
+        s.create_payee(plan, "Saved in the copy");
+        s.patch_ok(&format!("/plans/{plan}"), &json!({"currency_code": "JPY"}));
+    }
+    let after = s.everything(&rich_months());
+    s.restart();
+    assert_same_data(
+        &s.everything(&rich_months()),
+        &after,
+        "after changing each plan and a restart",
+    );
+    assert_unchanged(
+        &dir,
+        &readable,
+        &was,
+        "after changing each plan and a restart",
+    );
+    s.kill();
+    unlock(&dir.file("Garden.sqlite"), &locked);
+}
+
+#[test]
+fn spec_15_7_a_read_only_copy_in_wal_mode_hides_the_plan_only_if_usable_alone() {
+    // Whether the server can use a read-only plan file in WAL mode is up to it: started on a
+    // directory holding only such a copy, it shows whether it can. Beside the original, the
+    // copy then makes both files be skipped if the server could use it, and neither if it
+    // couldn't, since only files the server could otherwise use count as holding a plan.
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    let household = build_rich_plan(&s, "Household");
+    let garden = s.plan_id("Garden");
+    s.add_account(&garden, "Checking", "checking", 2000);
+    let before = s.everything(&rich_months());
+    s.kill();
+    let copy = dir.file("Copy.sqlite");
+    copy_file(dir.file("Household.sqlite"), &copy);
+    set_wal_mode(&copy);
+    let was = read_bytes(&copy);
+    chmod(&copy, 0o444);
+
+    let alone = DataDir::new();
+    copy_file(&copy, alone.file("Copy.sqlite"));
+    chmod(alone.file("Copy.sqlite"), 0o444);
+    let solo = alone.start();
+    let served_alone = ids_of(&solo.list("/plans"));
+    let solo_stderr = solo.process.stderr_lines();
+    drop(solo);
+    let usable = served_alone == [household.clone()];
+
+    s.restart();
+    let served = ids_of(&s.list("/plans"));
+    let what = format!(
+        "with Copy.sqlite beside Household.sqlite, the server served {served:?} (stderr {:?}); \
+         started on Copy.sqlite alone, it served {served_alone:?} (stderr {solo_stderr:?})",
+        s.process.stderr_lines()
+    );
+    if usable {
+        assert_eq!(served, vec![garden], "plans served {what}");
+        assert_reported(&s, "Household.sqlite");
+    } else {
+        assert_same_data(&s.everything(&rich_months()), &before, &what);
+    }
+    assert_reported(&s, "Copy.sqlite");
+    assert!(read_bytes(&copy) == was, "Copy.sqlite was changed");
+}
+
+#[test]
+fn spec_15_7_copies_in_wal_mode_are_skipped_and_left_alone() {
+    // A plan file in WAL mode records that in its header, so a server that readied the
+    // copies for use before finding they hold the same plan would change them.
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    let household = build_rich_plan(&s, "Household");
+    let garden = s.plan_id("Garden");
+    s.add_account(&garden, "Checking", "checking", 2000);
+    let garden_before = s.plan_everything(&garden, &rich_months());
+    s.kill();
+    copy_file(dir.file("Household.sqlite"), dir.file("Copy.sqlite"));
+    let copies = ["Household.sqlite", "Copy.sqlite"];
+    for name in copies {
+        set_wal_mode(dir.file(name));
+    }
+    let was = contents(&dir, &copies);
+    s.restart();
+    assert_eq!(
+        ids_of(&s.list("/plans")),
+        vec![garden.clone()],
+        "plans served while Household is in two files in WAL mode"
+    );
+    assert_same_data(
+        &s.plan_everything(&garden, &rich_months()),
+        &garden_before,
+        "Garden",
+    );
+    assert_error(
+        &s.get(&format!("/plans/{household}")),
+        404,
+        "GET the plan that's in two files",
+    );
+    for name in copies {
+        assert_reported(&s, name);
+    }
+    assert_unchanged(&dir, &copies, &was, "after startup");
+    s.plan_id("Another");
+    assert_unchanged(&dir, &copies, &was, "after POST /plans");
+}
+
+#[test]
+fn spec_15_7_usable_copies_are_skipped_beside_unusable_ones() {
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    let household = build_rich_plan(&s, "Household");
+    let garden = s.plan_id("Garden");
+    s.add_account(&garden, "Checking", "checking", 2000);
+    let household_before = s.plan_everything(&household, &rich_months());
+    let garden_before = s.plan_everything(&garden, &rich_months());
+    s.kill();
+    for name in ["Copy.sqlite", "Newer.sqlite", "Broken.sqlite"] {
+        copy_file(dir.file("Household.sqlite"), dir.file(name));
+    }
+    set_user_version(dir.file("Newer.sqlite"), 2);
+    break_past_the_plan_row(&dir.file("Broken.sqlite"), "Household");
+    let files = [
+        "Household.sqlite",
+        "Copy.sqlite",
+        "Newer.sqlite",
+        "Broken.sqlite",
+    ];
+    let was = contents(&dir, &files);
+    s.restart();
+    // Household.sqlite and Copy.sqlite are both usable and hold the same plan.
+    assert_eq!(
+        ids_of(&s.list("/plans")),
+        vec![garden.clone()],
+        "plans served while Household is in two usable files and two unusable ones"
+    );
+    assert_same_data(
+        &s.plan_everything(&garden, &rich_months()),
+        &garden_before,
+        "Garden",
+    );
+    assert_error(
+        &s.get(&format!("/plans/{household}")),
+        404,
+        "GET the plan that's in two usable files",
+    );
+    for name in files {
+        assert_reported(&s, name);
+    }
+    assert_unchanged(&dir, &files, &was, "after startup");
+    // With the usable copy gone, the original is served, and the unusable copies are
+    // still skipped.
+    s.kill();
+    fs::remove_file(dir.file("Copy.sqlite")).unwrap();
+    s.restart();
+    assert_eq!(
+        ids_of(&s.list("/plans")),
+        vec![household.clone(), garden],
+        "plans with the usable copy gone"
+    );
+    assert_same_data(
+        &s.plan_everything(&household, &rich_months()),
+        &household_before,
+        "Household with the usable copy gone",
+    );
+    for name in ["Newer.sqlite", "Broken.sqlite"] {
+        assert_reported(&s, name);
+    }
+    assert_unchanged(&dir, &files[2..], &was[2..], "after the second startup");
 }
 
 #[test]
