@@ -271,6 +271,51 @@ fn spec_1_4_exits_with_status_0_when_stdin_closes_during_startup() {
     );
 }
 
+/// How many times to start a server whose stdin is at end of file from the start, so a
+/// server that only sometimes prints `listening on` first is caught.
+const EOF_FROM_THE_START_RUNS: usize = 20;
+
+/// Starts a server `EOF_FROM_THE_START_RUNS` times with stdin from `stdin()`, which is at
+/// end of file from the start, and asserts that each run exits with status 0 without ever
+/// printing 1.3's line: end of file came before it was listening.
+fn assert_never_listens(stdin: impl Fn() -> Stdio, what: &str) {
+    for run in 1..=EOF_FROM_THE_START_RUNS {
+        let finished = Launch::new()
+            .exit_on_stdin_eof("1")
+            .stdin(stdin())
+            .run_unless_listening(STARTUP_AND_EXIT_WITHIN);
+        assert!(
+            !finished.printed_listening(),
+            "{what} (run {run}): stdin was at end of file before the server started, yet it \
+             printed {:?}",
+            finished.stdout
+        );
+        assert_eq!(
+            finished.status.code(),
+            Some(0),
+            "{what} (run {run}): exited with {}",
+            finished.status
+        );
+    }
+}
+
+#[test]
+fn spec_1_4_never_prints_listening_when_stdin_is_dev_null() {
+    assert_never_listens(Stdio::null, "stdin /dev/null");
+}
+
+#[test]
+fn spec_1_4_never_prints_listening_when_stdin_is_a_pipe_closed_before_it_starts() {
+    assert_never_listens(
+        || {
+            let (reader, writer) = std::io::pipe().expect("failed to make a pipe");
+            drop(writer);
+            Stdio::from(reader)
+        },
+        "stdin a pipe whose write end closed before the server started",
+    );
+}
+
 #[test]
 fn spec_1_4_without_the_variable_serves_with_stdin_dev_null() {
     let mut server = Launch::new().start();

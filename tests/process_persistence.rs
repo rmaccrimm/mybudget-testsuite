@@ -1,7 +1,9 @@
 //! SPEC 1.4 with `MYBUDGET_DATA` set (section 15): the server still exits with status 0
 //! within one second of its stdin reaching end of file, while it loads its plan files and
 //! while it saves changes, and (15.5) every change it acknowledged before exiting is kept.
+//! When end of file comes before it is listening, it never prints 1.3's line.
 
+use std::net::{TcpListener, TcpStream};
 use std::process::ExitStatus;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -82,6 +84,80 @@ fn spec_1_4_exits_within_one_second_when_stdin_closes_while_plan_files_load() {
             process.stdout_lines()
         ),
     }
+}
+
+/// A localhost address with a port free at the moment, for a server whose listening the test
+/// checks before the server prints its address.
+fn free_addr() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("failed to find a free port");
+    listener.local_addr().unwrap().to_string()
+}
+
+/// Whether something accepts connections on `addr`.
+fn accepts_connections(addr: &str) -> bool {
+    TcpStream::connect_timeout(&addr.parse().unwrap(), Duration::from_millis(200)).is_ok()
+}
+
+/// Waits up to `EXIT_TIMEOUT` for `process` to exit (panicking if it doesn't) and returns
+/// its status, how long it took, and everything it wrote to stdout.
+fn wait_for_exit(process: &mut Process, what: &str) -> (ExitStatus, Duration, Vec<String>) {
+    let started = Instant::now();
+    let Some(status) = process.wait_exit(EXIT_TIMEOUT) else {
+        panic!(
+            "{what}: still running after {EXIT_TIMEOUT:?}; stdout {:?}",
+            process.stdout_lines()
+        );
+    };
+    let waited = started.elapsed();
+    // Let the reader thread take the last of stdout.
+    sleep(Duration::from_millis(200));
+    (status, waited, process.stdout_lines())
+}
+
+#[test]
+fn spec_1_4_does_not_print_listening_when_stdin_closes_while_plan_files_load() {
+    let dir = DataDir::new();
+    fill_with_plans(&dir);
+    let addr = free_addr();
+    let mut process = dir
+        .launch()
+        .addr(&addr)
+        .exit_on_stdin_eof("1")
+        .stdin_pipe()
+        .spawn();
+    // A server may listen before it loads its data; end of file then doesn't come before it
+    // is listening, and the line is allowed.
+    let listening = accepts_connections(&addr);
+    process.close_stdin();
+    let what = format!("stdin closed as the server started on {MANY_PLANS} plan files");
+    let (_, _, stdout) = wait_for_exit(&mut process, &what);
+    if listening {
+        eprintln!("{what}: the server was already listening, so it may print its address");
+        return;
+    }
+    assert!(
+        !stdout.iter().any(|l| l.starts_with("listening on")),
+        "{what}, before it was listening on {addr}: it printed {stdout:?}"
+    );
+}
+
+#[test]
+fn spec_1_4_exits_without_listening_when_stdin_is_dev_null_and_plan_files_load() {
+    let dir = DataDir::new();
+    fill_with_plans(&dir);
+    // Stdin is /dev/null: at end of file from the moment the server starts.
+    let mut process = dir.launch().exit_on_stdin_eof("1").spawn();
+    let what = format!("stdin /dev/null, starting on {MANY_PLANS} plan files");
+    let (status, waited, stdout) = wait_for_exit(&mut process, &what);
+    assert!(
+        !stdout.iter().any(|l| l.starts_with("listening on")),
+        "{what}: stdin was at end of file before it was listening, yet it printed {stdout:?}"
+    );
+    assert_eq!(status.code(), Some(0), "{what}: exited with {status}");
+    assert!(
+        waited <= EXIT_WITHIN,
+        "{what}: exited only {waited:?} after it started"
+    );
 }
 
 /// One plan per worker, each with an account to add transactions to.
