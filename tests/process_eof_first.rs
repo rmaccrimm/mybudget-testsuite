@@ -5,8 +5,11 @@
 //! keep the machine's CPUs busy while it starts, as when the judge runs tests side by side,
 //! so a server that only usually notices the end of file in time is caught.
 //!
-//! Only one test here runs at a time (`LOAD_LOCK`), so the load stays bounded.
+//! Only one of these tests loads the CPUs at a time, even when each runs in a process of its
+//! own and several run at once, as the judge runs them (`LoadLock`), so the load stays
+//! bounded and other tests' tight waits aren't starved.
 
+use std::fs::{File, TryLockError};
 use std::io::Write;
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
@@ -15,9 +18,9 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mybudget_testsuite::{Launch, spawn_lock};
 
@@ -32,8 +35,47 @@ const RUNS: usize = 40;
 /// Runs for a named pipe, which some servers check less directly than an anonymous one.
 const FIFO_RUNS: usize = 150;
 
-/// Held by each test while it loads the CPUs.
+/// Held by each test in this process while it loads the CPUs.
 static LOAD_LOCK: Mutex<()> = Mutex::new(());
+
+/// How long a test waits for another's load to end before loading the CPUs anyway. Each
+/// test here takes a few seconds, so this covers many tests ahead of it in the queue, and
+/// stays well inside the judge's time for one test.
+const LOAD_LOCK_WAIT: Duration = Duration::from_secs(30);
+
+/// Held by a test while it loads the CPUs, so only one of these tests does at a time, in this
+/// process or any other. Across processes it is an `flock` on this test binary, which every
+/// test running from it can read and none writes to. The file is opened close-on-exec, so the
+/// servers started meanwhile don't hold it.
+struct LoadLock {
+    _file: Option<File>,
+    _in_process: MutexGuard<'static, ()>,
+}
+
+impl LoadLock {
+    fn take() -> LoadLock {
+        let in_process = LOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // If the binary can't be opened or locked, the in-process lock is still held.
+        let file = std::env::current_exe().and_then(File::open).ok();
+        if let Some(file) = &file {
+            let deadline = Instant::now() + LOAD_LOCK_WAIT;
+            loop {
+                match file.try_lock() {
+                    Ok(()) => break,
+                    Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    // Better a heavier load for a while than a test timed out by waiting.
+                    Err(_) => break,
+                }
+            }
+        }
+        LoadLock {
+            _file: file,
+            _in_process: in_process,
+        }
+    }
+}
 
 /// Keeps every CPU busy, twice over, until dropped.
 struct Busy {
@@ -83,7 +125,7 @@ fn assert_never_listens<K>(stdin: impl Fn() -> (Stdio, K), what: &str) {
 
 /// `assert_never_listens` with `runs` runs.
 fn assert_never_listens_in<K>(runs: usize, stdin: impl Fn() -> (Stdio, K), what: &str) {
-    let _load = LOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _load = LoadLock::take();
     let _busy = Busy::start();
     for run in 1..=runs {
         let (stdio, keep) = stdin();
@@ -205,8 +247,7 @@ fn spec_1_4_never_prints_listening_when_stdin_is_dev_null_with_the_cpus_busy() {
 }
 
 #[test]
-fn spec_1_4_never_prints_listening_when_a_stdin_pipe_closed_before_it_started_with_the_cpus_busy()
-{
+fn spec_1_4_never_prints_listening_when_a_stdin_pipe_closed_before_it_started_with_the_cpus_busy() {
     assert_never_listens(
         || closed_pipe(b"", false),
         "stdin a pipe whose write end closed before the server started",
