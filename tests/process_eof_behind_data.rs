@@ -1,9 +1,8 @@
-//! SPEC 1.4: end of file on stdin before the server is listening means it exits with status
-//! 0 without printing 1.3's line. Here stdin is a socket whose peer wrote several MiB and
-//! closed before the server started: the bytes are all waiting, with end of file behind
-//! them, so end of file has come (as for the pipes and sockets with text waiting in
-//! `process_eof_first.rs`), however much there is to read first. Only for a file does 1.4
-//! say end of file comes when the server's reads reach it.
+//! SPEC 1.4: when something is left to read on stdin, end of file comes when the server's
+//! reads reach it, and it then exits with status 0 within one second. Here stdin is a
+//! socket whose peer wrote several MiB and closed before the server started: the server may
+//! print 1.3's line before its reads get through the bytes, but it must still exit with
+//! status 0, in startup's time plus a second (reading a few MiB takes far less).
 
 use std::io::{ErrorKind, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -98,38 +97,33 @@ fn socket_full_and_closed(non_blocking: bool) -> Stdio {
     Stdio::from(OwnedFd::from(ours))
 }
 
-fn assert_never_listens(non_blocking: bool, what: &str) {
+fn assert_exits_with_0(non_blocking: bool, what: &str) {
     for run in 1..=RUNS {
         let finished = Launch::new()
             .exit_on_stdin_eof("1")
             .stdin(socket_full_and_closed(non_blocking))
-            .run_unless_listening(STARTUP_AND_EXIT_WITHIN);
-        assert!(
-            !finished.printed_listening(),
-            "{what} (run {run}): its peer had closed before the server started, so stdin \
-             was at end of file once the waiting bytes were read, yet it printed {:?}",
-            finished.stdout
-        );
+            .run(STARTUP_AND_EXIT_WITHIN);
         assert_eq!(
             finished.status.code(),
             Some(0),
-            "{what} (run {run}): exited with {}",
-            finished.status
+            "{what} (run {run}): exited with {}; stdout {:?}",
+            finished.status,
+            finished.stdout
         );
     }
 }
 
 #[test]
-fn spec_1_4_never_prints_listening_when_a_stdin_socket_closed_behind_megabytes_of_text() {
-    assert_never_listens(
+fn spec_1_4_exits_with_status_0_when_a_stdin_socket_closed_behind_megabytes_of_text() {
+    assert_exits_with_0(
         false,
         "stdin a socket whose peer wrote several MiB and closed before the server started",
     );
 }
 
 #[test]
-fn spec_1_4_never_prints_listening_when_a_non_blocking_stdin_socket_closed_behind_megabytes() {
-    assert_never_listens(
+fn spec_1_4_exits_with_status_0_when_a_non_blocking_stdin_socket_closed_behind_megabytes() {
+    assert_exits_with_0(
         true,
         "stdin a non-blocking socket whose peer wrote several MiB and closed before the \
          server started",

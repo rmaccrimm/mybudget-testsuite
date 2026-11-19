@@ -1,9 +1,13 @@
 //! SPEC 1.4: end of file on stdin before the server is listening means it exits with status
 //! 0 without printing 1.3's line, however its threads are scheduled. These tests give it
-//! stdin of kinds whose end of file has already come when it starts (pipes, named pipes and
-//! sockets whose other end closed or shut down writing, some with bytes still waiting) and
-//! keep the machine's CPUs busy while it starts, as when the judge runs tests side by side,
-//! so a server that only usually notices the end of file in time is caught.
+//! stdin with nothing left to read, which 1.4 says is at end of file from the start (pipes,
+//! named pipes and sockets whose other end closed or shut down writing with nothing in
+//! them, an empty file), and keep the machine's CPUs busy while it starts, as when the
+//! judge runs tests side by side, so a server that only usually notices the end of file in
+//! time is caught.
+//!
+//! With text still waiting when the other end closed, end of file comes when the server's
+//! reads reach it, so it may print 1.3's line first; it must still exit with status 0.
 //!
 //! Only one of these tests loads the CPUs at a time, even when each runs in a process of its
 //! own and several run at once, as the judge runs them (`LoadLock`), so the load stays
@@ -149,6 +153,30 @@ fn assert_never_listens_in<K>(runs: usize, stdin: impl Fn() -> (Stdio, K), what:
     }
 }
 
+/// Starts a server `runs` times, with the CPUs busy, with stdin from `stdin()`, whose other
+/// end closed with text still waiting before the server started, and asserts that each run
+/// exits with status 0 within startup's time plus a second. It may print 1.3's line first:
+/// end of file comes only when its reads reach it.
+fn assert_exits_with_0_in<K>(runs: usize, stdin: impl Fn() -> (Stdio, K), what: &str) {
+    let _load = LoadLock::take();
+    let _busy = Busy::start();
+    for run in 1..=runs {
+        let (stdio, keep) = stdin();
+        let finished = Launch::new()
+            .exit_on_stdin_eof("1")
+            .stdin(stdio)
+            .run(STARTUP_AND_EXIT_WITHIN);
+        drop(keep);
+        assert_eq!(
+            finished.status.code(),
+            Some(0),
+            "{what} (run {run}, CPUs busy): exited with {}; stdout {:?}",
+            finished.status,
+            finished.stdout
+        );
+    }
+}
+
 fn stdio(fd: impl Into<OwnedFd>) -> Stdio {
     Stdio::from(fd.into())
 }
@@ -255,10 +283,44 @@ fn spec_1_4_never_prints_listening_when_a_stdin_pipe_closed_before_it_started_wi
 }
 
 #[test]
-fn spec_1_4_never_prints_listening_when_a_stdin_pipe_closed_with_text_in_it() {
-    assert_never_listens(
+fn spec_1_4_exits_with_status_0_when_a_stdin_pipe_closed_with_text_in_it() {
+    assert_exits_with_0_in(
+        RUNS,
         || closed_pipe(b"hello\n", false),
         "stdin a pipe written to and closed before the server started",
+    );
+}
+
+#[test]
+fn spec_1_4_never_prints_listening_when_a_stdin_pipe_was_emptied_before_it_closed() {
+    // Text went in and was read back out before the write end closed: nothing is left to
+    // read, so stdin is at end of file from the start.
+    assert_never_listens(
+        || {
+            let _lock = spawn_lock();
+            let (mut reader, mut writer) = std::io::pipe().expect("failed to make a pipe");
+            writer.write_all(b"hello\n").expect("failed to write to the pipe");
+            let mut back = [0u8; 6];
+            std::io::Read::read_exact(&mut reader, &mut back).expect("failed to read it back");
+            drop(writer);
+            (stdio(reader), ())
+        },
+        "stdin a pipe whose text was read back out before its write end closed",
+    );
+}
+
+#[test]
+fn spec_1_4_never_prints_listening_when_a_stdin_socket_was_emptied_before_it_closed() {
+    assert_never_listens(
+        || {
+            let (mut ours, mut theirs) = socket_pair();
+            theirs.write_all(b"hello\n").expect("failed to write");
+            let mut back = [0u8; 6];
+            std::io::Read::read_exact(&mut ours, &mut back).expect("failed to read it back");
+            drop(theirs);
+            (stdio(ours), ())
+        },
+        "stdin a socket whose text was read back out before its peer closed",
     );
 }
 
@@ -280,9 +342,9 @@ fn spec_1_4_never_prints_listening_when_a_stdin_fifo_closed_before_it_started() 
 }
 
 #[test]
-fn spec_1_4_never_prints_listening_when_a_stdin_fifo_closed_with_text_in_it() {
-    assert_never_listens_in(
-        FIFO_RUNS,
+fn spec_1_4_exits_with_status_0_when_a_stdin_fifo_closed_with_text_in_it() {
+    assert_exits_with_0_in(
+        RUNS,
         || closed_fifo(b"hello\n", false),
         "stdin a named pipe written to and closed before the server started",
     );
@@ -310,8 +372,9 @@ fn spec_1_4_never_prints_listening_when_a_stdin_socket_closed_before_it_started(
 }
 
 #[test]
-fn spec_1_4_never_prints_listening_when_a_stdin_socket_closed_with_text_in_it() {
-    assert_never_listens(
+fn spec_1_4_exits_with_status_0_when_a_stdin_socket_closed_with_text_in_it() {
+    assert_exits_with_0_in(
+        RUNS,
         || {
             let (ours, mut theirs) = socket_pair();
             theirs.write_all(b"hello\n").expect("failed to write");
