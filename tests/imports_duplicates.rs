@@ -290,6 +290,68 @@ fn spec_17_9_an_import_id_seen_earlier_in_the_same_import_is_a_duplicate() {
     );
 }
 
+#[test]
+fn spec_17_9_a_repeated_import_id_is_a_duplicate_whatever_became_of_the_first() {
+    let c = Ctx::new();
+    // The first X is skipped by the second check; the second X is still a duplicate, of
+    // nothing, since no transaction in the account has X once the import is done.
+    let a = c.account();
+    let seed = c.seed(&a, "OLD", "20261005", "-5.00");
+    let before = c.s.transactions(&c.plan);
+    let stmt = c.import(
+        &a,
+        &(trn("X", "20261006", "-5.00", "FIRST") + &trn("X", "20261020", "-9.00", "SECOND")),
+        json!({}),
+    );
+    assert_matches(
+        &stmt,
+        &json!({"imported": [], "matched": [],
+                "duplicates": [
+                    {"id": "X", "date": "2026-10-06", "amount": -5000, "payee_name": "FIRST",
+                     "transaction_id": seed["id"]},
+                    {"id": "X", "date": "2026-10-20", "amount": -9000, "payee_name": "SECOND",
+                     "transaction_id": null}]}),
+        "X twice, the first paired with OLD",
+    );
+    assert_eq!(
+        c.s.transactions(&c.plan),
+        before,
+        "the import created nothing"
+    );
+    // The same across two statements of one import into the same account.
+    let b = c.account();
+    let seed = c.seed(&b, "OLD", "20261005", "-5.00");
+    let file = ofx1(&[
+        bank_stmt("1111", &trn("X", "20261006", "-5.00", "FIRST")),
+        bank_stmt("2222", &trn("X", "20261020", "-9.00", "SECOND")),
+    ]);
+    let body = c.s.import_ok(
+        &c.plan,
+        &file,
+        json!([{"account_id": b}, {"account_id": b}]),
+    );
+    assert_matches(
+        &body,
+        &json!({"statements": [
+            {"imported": [], "matched": [],
+             "duplicates": [{"id": "X", "transaction_id": seed["id"]}]},
+            {"imported": [], "matched": [],
+             "duplicates": [{"id": "X", "amount": -9000, "transaction_id": null}]}]}),
+        "X in two statements, the first paired with OLD",
+    );
+    // When the first X is matched instead, the second is a duplicate of the match.
+    let d = c.account();
+    let hand = c.hand(&d, "2026-10-05", -5000);
+    let stmt = c.import(
+        &d,
+        &(trn("X", "20261005", "-5.00", "FIRST") + &trn("X", "20261020", "-9.00", "SECOND")),
+        json!({}),
+    );
+    assert_eq!(ids_in(&stmt, "matched"), vec![id_of(&hand)], "{stmt}");
+    assert!(ids_in(&stmt, "imported").is_empty(), "{stmt}");
+    assert_eq!(dup_pairs(&stmt), vec![dup("X", &hand)], "{stmt}");
+}
+
 // ---- 17.9: the second check ----
 
 #[test]
@@ -387,6 +449,35 @@ fn spec_17_9_the_first_check_runs_over_the_statement_before_the_second() {
     assert_matches(
         &stmt,
         &json!({"imported": [{"import": {"id": "F2"}}]}),
+        "F2",
+    );
+}
+
+#[test]
+fn spec_17_9_a_transaction_an_earlier_statement_duplicated_is_not_paired_again() {
+    let c = Ctx::new();
+    let a = c.account();
+    let seed = c.seed(&a, "F1", "20261005", "-5.00");
+    // The first statement's F1 is a duplicate of the seed, so the second statement's F2,
+    // in the same import, can't be.
+    let file = ofx1(&[
+        bank_stmt("1111", &trn("F1", "20261005", "-5.00", "")),
+        bank_stmt("2222", &trn("F2", "20261006", "-5.00", "")),
+    ]);
+    let body = c.s.import_ok(
+        &c.plan,
+        &file,
+        json!([{"account_id": a}, {"account_id": a}]),
+    );
+    assert_eq!(
+        dup_pairs(&body["statements"][0]),
+        vec![dup("F1", &seed)],
+        "{body}"
+    );
+    assert!(dup_pairs(&body["statements"][1]).is_empty(), "{body}");
+    assert_matches(
+        &body["statements"][1],
+        &json!({"imported": [{"import": {"id": "F2"}}], "matched": []}),
         "F2",
     );
 }
