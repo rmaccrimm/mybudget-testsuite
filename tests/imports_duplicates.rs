@@ -291,6 +291,80 @@ fn spec_17_9_an_import_id_seen_earlier_in_the_same_import_is_a_duplicate() {
 }
 
 #[test]
+fn spec_17_9_earlier_bank_transactions_count_only_when_they_go_into_the_same_account() {
+    let c = Ctx::new();
+    let (a, b) = (c.account(), c.account());
+    // One FITID in five statements: a skipped one, then into b, a, b and a in turn.
+    let file = ofx1(&[
+        bank_stmt("0000", &trn("X", "20261001", "-1.00", "SKIPPED")),
+        bank_stmt("1111", &trn("X", "20261006", "-2.00", "B FIRST")),
+        bank_stmt("2222", &trn("X", "20261012", "-3.00", "A FIRST")),
+        card_stmt("3333", &trn("X", "20261018", "-4.00", "B AGAIN")),
+        bank_stmt("4444", &trn("X", "20261024", "-5.00", "A AGAIN")),
+    ]);
+    let body = c.s.import_ok(
+        &c.plan,
+        &file,
+        json!([null, {"account_id": b}, {"account_id": a}, {"account_id": b}, {"account_id": a}]),
+    );
+    let statements = &body["statements"];
+    assert!(statements[0].is_null(), "{body}");
+    let b_first = listed_in(&statements[1], "imported");
+    let a_first = listed_in(&statements[2], "imported");
+    assert_matches(
+        &Value::Array(b_first.clone()),
+        &json!([{"account_id": b, "amount": -2000, "import": {"id": "X"}}]),
+        &format!("into b, after a skipped statement with X: {body}"),
+    );
+    assert!(dup_pairs(&statements[1]).is_empty(), "{body}");
+    assert_matches(
+        &Value::Array(a_first.clone()),
+        &json!([{"account_id": a, "amount": -3000, "import": {"id": "X"}}]),
+        &format!("into a, after X went into b: {body}"),
+    );
+    assert!(dup_pairs(&statements[2]).is_empty(), "{body}");
+    assert_matches(
+        &statements[3],
+        &json!({"account_id": b, "imported": [], "matched": [],
+                "duplicates": [{"id": "X", "amount": -4000, "payee_name": "B AGAIN",
+                                "transaction_id": b_first[0]["id"]}]}),
+        "into b again",
+    );
+    assert_matches(
+        &statements[4],
+        &json!({"account_id": a, "imported": [], "matched": [],
+                "duplicates": [{"id": "X", "amount": -5000, "payee_name": "A AGAIN",
+                                "transaction_id": a_first[0]["id"]}]}),
+        "into a again",
+    );
+    // Generated import ids too.
+    let (d, e) = (c.account(), c.account());
+    let file = ofx1(&[
+        bank_stmt("1111", &trn("", "20261005", "-5.00", "D")),
+        bank_stmt("2222", &trn("", "20261005", "-5.00", "E")),
+        bank_stmt("3333", &trn("", "20261005", "-5.00", "D AGAIN")),
+    ]);
+    let body = c.s.import_ok(
+        &c.plan,
+        &file,
+        json!([{"account_id": d}, {"account_id": e}, {"account_id": d}]),
+    );
+    let d_first = listed_in(&body["statements"][0], "imported");
+    assert_eq!(d_first.len(), 1, "into d: {body}");
+    assert_matches(
+        &body["statements"][1],
+        &json!({"account_id": e, "matched": [], "duplicates": [],
+                "imported": [{"account_id": e, "import": {"id": "-5000:2026-10-05:1"}}]}),
+        "into e, after the same generated id went into d",
+    );
+    assert_eq!(
+        dup_pairs(&body["statements"][2]),
+        vec![dup("-5000:2026-10-05:1", &d_first[0])],
+        "into d again: {body}"
+    );
+}
+
+#[test]
 fn spec_17_9_a_repeated_import_id_is_a_duplicate_whatever_became_of_the_first() {
     let c = Ctx::new();
     // The first X is skipped by the second check; the second X is still a duplicate, of
