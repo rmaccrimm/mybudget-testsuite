@@ -1670,6 +1670,61 @@ fn spec_17_5_an_invalid_date_returns_400() {
 }
 
 #[test]
+fn spec_17_5_a_date_with_characters_other_than_digits_returns_400() {
+    // Characters that aren't ASCII, anywhere in the first eight, in both encodings. Each
+    // file is rejected, and the server goes on answering.
+    let c = Ctx::new();
+    for date in [
+        "202é1005",
+        "20261é05",
+        "2026é1005",
+        "202€1005",
+        "20261€05",
+        "2026\u{a0}1005",
+        "٢٠٢٦١٠٠٥",
+        "２０２６１００５",
+        "2026100é",
+        "₂0₂61005",
+    ] {
+        let trns = format!(
+            "{}{}",
+            trn("OK", "20261004", "-4.00", "FINE"),
+            trn("F1", date, "-5.00", "SHOP")
+        );
+        let body = ofx_body(&[bank_stmt("1234", &trns)]);
+        c.rejects(&sgml_utf8(&body), &format!("DTPOSTED {date:?} in UTF-8"));
+        if let Some(bytes) = windows_1252(&body) {
+            c.rejects(
+                &sgml_bytes(&bytes),
+                &format!("DTPOSTED {date:?} in Windows-1252"),
+            );
+        }
+    }
+    for (from, to) in [
+        ("<DTSTART>20261001", "<DTSTART>202é1001"),
+        ("<DTEND>20261031", "<DTEND>20261é31"),
+        ("<DTASOF>20261031", "<DTASOF>202€1031"),
+    ] {
+        let body = ofx_body(&[bank_stmt("1234", "").replace(from, to)]);
+        c.rejects(&sgml_utf8(&body), &format!("{to:?} in UTF-8"));
+    }
+    assert_eq!(c.s.get("/health").status, 200, "health after the files");
+}
+
+/// `text` in Windows-1252, or `None` if it has a character Windows-1252 can't write. Only
+/// the characters these tests use are known.
+fn windows_1252(text: &str) -> Option<Vec<u8>> {
+    text.chars()
+        .map(|ch| match ch {
+            '\0'..='\u{7f}' => Some(ch as u8),
+            '€' => Some(0x80),
+            '\u{a0}'..='\u{ff}' => Some(ch as u32 as u8),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
 fn spec_17_5_amounts_become_milliunits() {
     let c = Ctx::new();
     let cases: [(&str, i64); 29] = [
