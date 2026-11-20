@@ -1,5 +1,6 @@
 //! SPEC 11.7 and 11.8: Ready to Assign, for plans without credit accounts. Also checks
-//! category entries (11.3 to 11.5) and months (11.6) against a model on generated plans.
+//! category entries (11.3 to 11.5) and months (11.6) against a model on generated plans,
+//! some of whose lines are uncategorized (16.2).
 
 use std::collections::BTreeMap;
 
@@ -401,6 +402,9 @@ fn month_name(i: usize) -> String {
     format!("{:04}-{:02}", n / 12, n % 12 + 1)
 }
 
+/// Uncategorized's category index in `Generated::lines`: one past the three categories.
+const UNCAT: usize = 3;
+
 /// What the plan holds: lines as (month, category index or `None` for Ready to Assign,
 /// amount), and assigned amounts by (month, category index).
 struct Generated {
@@ -422,15 +426,23 @@ fn generate(server: &Server, seed: u64) -> Generated {
     let mut lines = Vec::new();
     let mut assigned = BTreeMap::new();
 
-    // A category index or None (Ready to Assign), and an amount that suits it.
-    let pick = |rng: &mut Rng| -> (Option<usize>, i64) {
+    // A category index or None (Ready to Assign), and an amount that suits it. Where
+    // `uncat` allows it (not for subtransactions, 10.2), the index is now and then
+    // UNCAT: Uncategorized (16.2).
+    let pick = |rng: &mut Rng, uncat: bool| -> (Option<usize>, i64) {
         if rng.below(4) == 0 {
             (None, rng.range(-100000, 1500000))
+        } else if uncat && rng.below(5) == 0 {
+            (Some(UNCAT), rng.range(-300000, 100000))
         } else {
             (Some(rng.below(3) as usize), rng.range(-300000, 60000))
         }
     };
-    let cat_id = |c: Option<usize>| c.map_or(RTA.to_owned(), |i| categories[i].clone());
+    let cat_id = |c: Option<usize>| match c {
+        None => json!(RTA),
+        Some(UNCAT) => Value::Null,
+        Some(i) => json!(categories[i]),
+    };
 
     for _ in 0..30 {
         let month = rng.range(2, 11) as usize;
@@ -438,7 +450,7 @@ fn generate(server: &Server, seed: u64) -> Generated {
         let account = cash[rng.below(3) as usize];
         match rng.below(11) {
             0..=5 => {
-                let (c, amount) = pick(&mut rng);
+                let (c, amount) = pick(&mut rng, true);
                 server.create_transaction(
                     &b.plan,
                     &json!({"account_id": account.id, "date": date, "amount": amount, "category_id": cat_id(c)}),
@@ -449,7 +461,7 @@ fn generate(server: &Server, seed: u64) -> Generated {
                 let mut subs = Vec::new();
                 let mut total = 0;
                 for _ in 0..rng.range(1, 3) {
-                    let (c, amount) = pick(&mut rng);
+                    let (c, amount) = pick(&mut rng, false);
                     subs.push(json!({"amount": amount, "category_id": cat_id(c)}));
                     total += amount;
                     lines.push((month, c, amount));
@@ -468,7 +480,7 @@ fn generate(server: &Server, seed: u64) -> Generated {
             }
             9 => {
                 // From the house into a cash account: the cash half is a line.
-                let (c, amount) = pick(&mut rng);
+                let (c, amount) = pick(&mut rng, true);
                 server.create_transaction(
                     &b.plan,
                     &json!({"account_id": b.house.id, "date": date, "amount": -amount, "payee_id": account.payee,
@@ -510,7 +522,8 @@ fn generate(server: &Server, seed: u64) -> Generated {
 fn model(g: &Generated) -> Vec<Value> {
     let n = CHECKED_MONTHS;
     let k = g.categories.len();
-    let mut activity = vec![vec![0i64; k]; n];
+    // Index k (UNCAT) is Uncategorized (16.2), a user category with no assigned amounts.
+    let mut activity = vec![vec![0i64; k + 1]; n];
     let mut income = vec![0i64; n];
     for &(m, c, amount) in &g.lines {
         match c {
@@ -519,11 +532,11 @@ fn model(g: &Generated) -> Vec<Value> {
         }
     }
     let assigned = |m: usize, c: usize| g.assigned.get(&(m, c)).copied().unwrap_or(0);
-    let mut available = vec![vec![0i64; k]; n];
+    let mut available = vec![vec![0i64; k + 1]; n];
     let mut cos_last = vec![0i64; n];
     let mut net = vec![0i64; n];
     for m in 0..n {
-        for c in 0..k {
+        for c in 0..=k {
             let carry = if m == 0 {
                 0
             } else {
@@ -564,6 +577,9 @@ fn model(g: &Generated) -> Vec<Value> {
             "activity": activity[m].iter().sum::<i64>(),
             "cash_overspending_last_month": cos_last[m], "left_over_from_last_month": left_over,
             "assigned_in_future": in_future, "ready_to_assign": pool - in_future,
+            "uncategorized": {"category_id": null, "assigned": 0, "activity": activity[m][k],
+                              "available": available[m][k],
+                              "cash_overspending": (-available[m][k]).max(0), "credit_overspending": 0},
             "categories": entries,
         }));
         left_over += net[m] - cos_last[m];
@@ -581,10 +597,34 @@ fn spec_11_7_generated_plans_match_the_model() {
             let got = g.b.month(&server, &month);
             let mut totals = expected.clone();
             totals.as_object_mut().unwrap().remove("categories");
+            totals.as_object_mut().unwrap().remove("uncategorized");
             assert_matches(&got, &totals, &format!("seed {seed:#x}, {month}"));
             assert_identity(&got);
         }
     }
+}
+
+#[test]
+fn spec_16_2_generated_cash_plans_match_the_model() {
+    let mut seen = 0;
+    for seed in [0x9E3779B97F4A7C15, 0x2545F4914F6CDD1D, 12345, 0xDEADBEEF] {
+        let server = Server::start();
+        let g = generate(&server, seed);
+        for expected in model(&g) {
+            let month = expected["month"].as_str().unwrap().to_owned();
+            let got = g.b.month(&server, &month);
+            let what = format!("seed {seed:#x}, {month}");
+            let entry = got
+                .get("uncategorized")
+                .unwrap_or_else(|| panic!("{what}: no `uncategorized`: {got}"));
+            assert_matches(entry, &expected["uncategorized"], &what);
+            if expected["uncategorized"]["activity"] != 0 {
+                seen += 1;
+            }
+        }
+    }
+    // The generated plans must give Uncategorized lines to model.
+    assert!(seen >= 4, "only {seen} months with uncategorized activity");
 }
 
 #[test]

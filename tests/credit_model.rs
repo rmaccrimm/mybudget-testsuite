@@ -1,6 +1,7 @@
 //! SPEC sections 11 and 12 on generated plans with credit accounts, checked against a model
 //! of both: user categories' entries (12.3, with 12.2's funding), payment categories'
-//! entries (12.4) and the months' totals (12.5, with 11.6 and 11.7).
+//! entries (12.4) and the months' totals (12.5, with 11.6 and 11.7). Some lines are
+//! uncategorized, and count as Uncategorized's (16.2).
 
 use std::collections::BTreeMap;
 
@@ -56,6 +57,7 @@ struct Generated {
     categories: Vec<String>,
     cards: usize,
     /// Lines: (month, account, user category index or `None` for Ready to Assign, amount).
+    /// The index one past the last user category is Uncategorized (16.2).
     lines: Vec<(usize, Place, Option<usize>, i64)>,
     /// Payments (12.5): (month, card, amount).
     payments: Vec<(usize, usize, i64)>,
@@ -97,21 +99,36 @@ fn generate(server: &Server, seed: u64) -> Generated {
     let mut lines = Vec::new();
     let mut payments = Vec::new();
     let mut advances = Vec::new();
-    let cat_id = |c: Option<usize>| c.map_or(RTA.to_owned(), |i| users[i].clone());
+    // Uncategorized's index (16.2): a line with it has a null `category_id`.
+    const UNCAT: usize = 3;
+    let cat_id = |c: Option<usize>| match c {
+        None => json!(RTA),
+        Some(UNCAT) => Value::Null,
+        Some(i) => json!(users[i]),
+    };
+    // A user category, or now and then Uncategorized where `uncat` allows it (it doesn't
+    // for subtransactions, 10.2).
+    let user = |rng: &mut Rng, uncat: bool| -> usize {
+        if uncat && rng.below(5) == 0 {
+            UNCAT
+        } else {
+            rng.below(3) as usize
+        }
+    };
     // A category for a cash line, and an amount that suits it.
-    let pick_cash = |rng: &mut Rng| -> (Option<usize>, i64) {
+    let pick_cash = |rng: &mut Rng, uncat: bool| -> (Option<usize>, i64) {
         if rng.below(4) == 0 {
             (None, rng.range(-100000, 1500000))
         } else {
-            (Some(rng.below(3) as usize), rng.range(-300000, 60000))
+            (Some(user(rng, uncat)), rng.range(-300000, 60000))
         }
     };
     // A category for a credit line: mostly spending, sometimes refunds.
-    let pick_card = |rng: &mut Rng| -> (Option<usize>, i64) {
+    let pick_card = |rng: &mut Rng, uncat: bool| -> (Option<usize>, i64) {
         if rng.below(5) == 0 {
             (None, rng.range(-300000, 100000))
         } else {
-            (Some(rng.below(3) as usize), rng.range(-250000, 90000))
+            (Some(user(rng, uncat)), rng.range(-250000, 90000))
         }
     };
     let post = |body: Value| {
@@ -124,7 +141,7 @@ fn generate(server: &Server, seed: u64) -> Generated {
         match rng.below(20) {
             0..=3 => {
                 let a = rng.below(3) as usize;
-                let (c, amount) = pick_cash(&mut rng);
+                let (c, amount) = pick_cash(&mut rng, true);
                 post(
                     json!({"account_id": cash[a].id, "date": date, "amount": amount, "category_id": cat_id(c)}),
                 );
@@ -132,7 +149,7 @@ fn generate(server: &Server, seed: u64) -> Generated {
             }
             4..=8 | 19 => {
                 let k = rng.below(3) as usize;
-                let (c, amount) = pick_card(&mut rng);
+                let (c, amount) = pick_card(&mut rng, true);
                 post(
                     json!({"account_id": cards[k].id, "date": date, "amount": amount, "category_id": cat_id(c)}),
                 );
@@ -143,7 +160,7 @@ fn generate(server: &Server, seed: u64) -> Generated {
                 let mut subs = Vec::new();
                 let mut total = 0;
                 for _ in 0..rng.range(1, 3) {
-                    let (c, amount) = pick_cash(&mut rng);
+                    let (c, amount) = pick_cash(&mut rng, false);
                     subs.push(json!({"amount": amount, "category_id": cat_id(c)}));
                     total += amount;
                     lines.push((month, Place::Cash, c, amount));
@@ -157,7 +174,7 @@ fn generate(server: &Server, seed: u64) -> Generated {
                 let mut subs = Vec::new();
                 let mut total = 0;
                 for _ in 0..rng.range(2, 4) {
-                    let (c, amount) = pick_card(&mut rng);
+                    let (c, amount) = pick_card(&mut rng, false);
                     subs.push(json!({"amount": amount, "category_id": cat_id(c)}));
                     total += amount;
                     lines.push((month, Place::Card(k), c, amount));
@@ -176,7 +193,7 @@ fn generate(server: &Server, seed: u64) -> Generated {
             12 => {
                 // Between a tracking account and a cash account: the cash half is a line.
                 let (a, t) = (rng.below(3) as usize, rng.below(2) as usize);
-                let (c, amount) = pick_cash(&mut rng);
+                let (c, amount) = pick_cash(&mut rng, true);
                 if rng.below(2) == 0 {
                     post(
                         json!({"account_id": tracking[t].id, "date": date, "amount": -amount,
@@ -193,7 +210,7 @@ fn generate(server: &Server, seed: u64) -> Generated {
             13 => {
                 // Between a tracking account and a card: the card's half is a line.
                 let (k, t) = (rng.below(3) as usize, rng.below(2) as usize);
-                let (c, amount) = pick_card(&mut rng);
+                let (c, amount) = pick_card(&mut rng, true);
                 if rng.below(2) == 0 {
                     post(
                         json!({"account_id": tracking[t].id, "date": date, "amount": -amount,
@@ -275,7 +292,9 @@ fn model(g: &Generated) -> Vec<Value> {
     let n = CHECKED_MONTHS;
     let cards = g.cards;
     let total = g.categories.len();
-    let users = total - cards;
+    // The user categories and, last, Uncategorized (16.2): its index into `available`
+    // is `total`, which has no assigned amounts, so its `assigned` is always 0.
+    let users = total - cards + 1;
     let mut income = vec![0i64; n];
     let mut cash_lines = vec![vec![0i64; users]; n];
     // card_lines[m][k][c]: the sum of month m's lines in card k with user category c.
@@ -298,12 +317,13 @@ fn model(g: &Generated) -> Vec<Value> {
     }
     let assigned = |m: usize, i: usize| g.assigned.get(&(m, i)).copied().unwrap_or(0);
 
-    let mut available = vec![vec![0i64; total]; n];
+    let mut available = vec![vec![0i64; total + 1]; n];
     let mut entries = vec![Vec::new(); n];
+    let mut uncategorized = Vec::new();
     let mut cash_overspending = vec![0i64; n];
     let mut activity_total = vec![0i64; n];
     for m in 0..n {
-        let carry: Vec<i64> = (0..total)
+        let carry: Vec<i64> = (0..=total)
             .map(|i| {
                 if m == 0 {
                     0
@@ -335,14 +355,20 @@ fn model(g: &Generated) -> Vec<Value> {
             available[m][i] = avail;
             cash_overspending[m] += cash;
             activity_total[m] += activity;
-            user_entries.push(credit_entry(
-                &g.categories[i],
+            let mut entry = credit_entry(
+                g.categories.get(i).map_or("", String::as_str),
                 assigned(m, i),
                 activity,
                 avail,
                 cash,
                 credit,
-            ));
+            );
+            if i == total {
+                entry["category_id"] = Value::Null;
+                uncategorized.push(entry);
+            } else {
+                user_entries.push(entry);
+            }
         }
         for k in 0..cards {
             let activity = payment_activity[k] - payments[m][k];
@@ -385,6 +411,7 @@ fn model(g: &Generated) -> Vec<Value> {
             "assigned": assigned_total[m], "activity": activity_total[m],
             "cash_overspending_last_month": cos_last, "left_over_from_last_month": left_over,
             "assigned_in_future": in_future, "ready_to_assign": pool - in_future,
+            "uncategorized": uncategorized[m],
             "categories": entries[m],
         }));
         left_over += net[m] - cos_last;
@@ -470,7 +497,28 @@ fn spec_12_5_generated_plans_match_the_model() {
     compare(|_, _, what, got, expected| {
         let mut totals = expected.clone();
         totals.as_object_mut().unwrap().remove("categories");
+        totals.as_object_mut().unwrap().remove("uncategorized");
         assert_matches(got, &totals, what);
         assert_month_identity(got);
     });
+}
+
+#[test]
+fn spec_16_2_generated_plans_match_the_model() {
+    let mut seen = 0;
+    compare(|_, _, what, got, expected| {
+        let entry = got
+            .get("uncategorized")
+            .unwrap_or_else(|| panic!("{what}: no `uncategorized`: {got}"));
+        assert_matches(
+            entry,
+            &expected["uncategorized"],
+            &format!("{what}: uncategorized"),
+        );
+        if expected["uncategorized"]["activity"] != 0 {
+            seen += 1;
+        }
+    });
+    // The generated plans must give Uncategorized lines to model.
+    assert!(seen >= 6, "only {seen} months with uncategorized activity");
 }

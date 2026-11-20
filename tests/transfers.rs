@@ -512,7 +512,7 @@ fn spec_9_3_patch_category_on_either_half_sets_the_on_budget_half() {
 }
 
 #[test]
-fn spec_9_3_patch_cannot_remove_the_on_budget_halfs_category() {
+fn spec_9_3_patch_payment_category_on_either_half_returns_400() {
     let server = Server::start();
     let b = Budget::new(&server);
     let (out, inn) = transfer(
@@ -524,7 +524,7 @@ fn spec_9_3_patch_cannot_remove_the_on_budget_halfs_category() {
         json!({"category_id": b.groceries}),
     );
     for id in [id_of(&out), id_of(&inn)] {
-        for bad in [json!(null), json!(b.visa_payment)] {
+        for bad in [json!(b.visa_payment), json!("nope")] {
             let res = server.patch_transaction(&b.plan, &id, &json!({"category_id": bad}));
             assert_error(&res, 400, &format!("PATCH category {bad} on a half"));
         }
@@ -533,6 +533,45 @@ fn spec_9_3_patch_cannot_remove_the_on_budget_halfs_category() {
         server.transaction(&b.plan, &id_of(&out))["category_id"],
         json!(b.groceries)
     );
+}
+
+#[test]
+fn spec_9_3_patch_null_category_on_either_half_uncategorizes_the_on_budget_half() {
+    let server = Server::start();
+    let b = Budget::new(&server);
+    for patched_out in [true, false] {
+        let (out, inn) = transfer(
+            &server,
+            &b,
+            &b.checking,
+            &b.house,
+            -100,
+            json!({"category_id": b.groceries}),
+        );
+        let id = if patched_out {
+            id_of(&out)
+        } else {
+            id_of(&inn)
+        };
+        let got = server.patch_transaction_ok(&b.plan, &id, &json!({"category_id": null}));
+        assert_eq!(
+            got["category_id"],
+            Value::Null,
+            "patched out: {patched_out}"
+        );
+        for half in [&out, &inn] {
+            let now = server.transaction(&b.plan, &id_of(half));
+            assert_eq!(
+                now["category_id"],
+                Value::Null,
+                "patched out: {patched_out}"
+            );
+            assert_eq!(
+                now["transfer_transaction_id"],
+                half["transfer_transaction_id"]
+            );
+        }
+    }
 }
 
 #[test]

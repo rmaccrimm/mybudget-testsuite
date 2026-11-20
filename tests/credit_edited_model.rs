@@ -171,6 +171,16 @@ impl Edits {
         }
     }
 
+    /// A `category_id` for a transaction that isn't a split: now and then `null`, which
+    /// leaves an on-budget one uncategorized (16.1), and otherwise `category()`.
+    fn line_category(&mut self) -> Value {
+        if self.rng.below(3) == 0 {
+            Value::Null
+        } else {
+            json!(self.category())
+        }
+    }
+
     /// Between one and three subtransactions adding up to `total`.
     fn subtransactions(&mut self, total: i64) -> Vec<Value> {
         let n = self.rng.range(1, 3);
@@ -246,12 +256,12 @@ impl Edits {
                 let b = self.other_account(&a.id);
                 body["payee_id"] = json!(b.payee);
                 if (a.kind == Kind::Tracking) != (b.kind == Kind::Tracking) {
-                    body["category_id"] = json!(self.category());
+                    body["category_id"] = self.line_category();
                 }
             }
             _ => {
                 if a.kind != Kind::Tracking {
-                    body["category_id"] = json!(self.category());
+                    body["category_id"] = self.line_category();
                 }
             }
         }
@@ -279,7 +289,7 @@ impl Edits {
                 }
             }
             1 => body["date"] = json!(self.date()),
-            2 => body["category_id"] = json!(self.category()),
+            2 => body["category_id"] = self.line_category(),
             3 => {
                 // To a transfer, or to another account's transfer payee.
                 let b = self.other_account(&own.id);
@@ -290,7 +300,7 @@ impl Edits {
                 if (own.kind == Kind::Tracking) != (b.kind == Kind::Tracking)
                     && self.rng.below(3) != 0
                 {
-                    body["category_id"] = json!(self.category());
+                    body["category_id"] = self.line_category();
                 }
             }
             4 => {
@@ -300,8 +310,10 @@ impl Edits {
                 } else {
                     body["payee_name"] = json!("Corner Shop");
                 }
-                if own.kind != Kind::Tracking {
-                    body["category_id"] = json!(self.category());
+                // Without a `category_id`, an on-budget transaction is left uncategorized
+                // (9.5, 10.4).
+                if own.kind != Kind::Tracking && self.rng.below(4) != 0 {
+                    body["category_id"] = self.line_category();
                 }
                 if split {
                     body["subtransactions"] = json!([]);
@@ -316,7 +328,9 @@ impl Edits {
             }
             _ => {
                 body["subtransactions"] = json!([]);
-                body["category_id"] = json!(self.category());
+                if self.rng.below(4) != 0 {
+                    body["category_id"] = self.line_category();
+                }
             }
         }
         if self
@@ -454,7 +468,10 @@ fn model(server: &Server, e: &Edits) -> Expected {
     let user_index: HashMap<&str, usize> =
         users.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let k_count = cards.len();
-    let u_count = users.len();
+    // The user categories and, last, Uncategorized (16.2), whose `assigned` is always 0.
+    let slots: Vec<Option<&str>> = users.iter().map(|&id| Some(id)).chain([None]).collect();
+    let u_count = slots.len();
+    let uncategorized = u_count - 1;
 
     let mut income = vec![0i64; n];
     let mut advances = vec![0i64; n];
@@ -479,16 +496,20 @@ fn model(server: &Server, e: &Edits) -> Expected {
                 advances[m] -= amount;
             }
         }
-        let mut line = |category: &str, amount: i64| {
-            if category == RTA {
-                if kind == Kind::Cash {
-                    income[m] += amount;
+        // A line with `None` is uncategorized.
+        let mut line = |category: Option<&str>, amount: i64| {
+            let u = match category {
+                Some(RTA) => {
+                    if kind == Kind::Cash {
+                        income[m] += amount;
+                    }
+                    return;
                 }
-                return;
-            }
-            let u = *user_index
-                .get(category)
-                .unwrap_or_else(|| panic!("line with category {category}: {t}"));
+                Some(category) => *user_index
+                    .get(category)
+                    .unwrap_or_else(|| panic!("line with category {category}: {t}")),
+                None => uncategorized,
+            };
             match kind {
                 Kind::Cash => cash_lines[m][u] += amount,
                 _ => card_lines[m][card_index[account.as_str()]][u] += amount,
@@ -496,42 +517,55 @@ fn model(server: &Server, e: &Edits) -> Expected {
         };
         let subs = t["subtransactions"].as_array().unwrap();
         if subs.is_empty() {
-            if let Some(category) = t["category_id"].as_str() {
-                line(category, amount);
+            // A transfer between two on-budget accounts has no category and isn't
+            // uncategorized (16.1); any other transaction here without one is.
+            let on_budget_transfer = t["transfer_account_id"]
+                .as_str()
+                .is_some_and(|other| kinds[other] != Kind::Tracking);
+            match t["category_id"].as_str() {
+                Some(category) => line(Some(category), amount),
+                None if !on_budget_transfer => line(None, amount),
+                None => {}
             }
         } else {
             for s in subs {
-                line(&str_field(s, "category_id"), s["amount"].as_i64().unwrap());
+                line(
+                    Some(&str_field(s, "category_id")),
+                    s["amount"].as_i64().unwrap(),
+                );
             }
         }
     }
-    let assigned = |m: usize, id: &str| e.assigned.get(&(id.to_owned(), m)).copied().unwrap_or(0);
+    let assigned = |m: usize, id: Option<&str>| {
+        id.map_or(0, |id| {
+            e.assigned.get(&(id.to_owned(), m)).copied().unwrap_or(0)
+        })
+    };
 
-    let mut available: HashMap<&str, i64> = HashMap::new();
+    // Keyed by category id, `None` for Uncategorized.
+    let mut available: HashMap<Option<&str>, i64> = HashMap::new();
     let mut cash_overspending = vec![0i64; n];
     let mut activity_total = vec![0i64; n];
     let mut assigned_total = vec![0i64; n];
     let mut entries = Vec::new();
+    let mut uncategorized_entries = Vec::new();
     for m in 0..n {
-        let carry: HashMap<&str, i64> = categories
+        let carry: HashMap<Option<&str>, i64> = categories
             .iter()
-            .map(|(id, _)| {
-                (
-                    id.as_str(),
-                    available.get(id.as_str()).copied().unwrap_or(0).max(0),
-                )
-            })
+            .map(|(id, _)| Some(id.as_str()))
+            .chain([None])
+            .map(|id| (id, available.get(&id).copied().unwrap_or(0).max(0)))
             .collect();
         let mut by_id: HashMap<&str, Value> = HashMap::new();
         let mut payment_activity = vec![0i64; k_count];
-        for (u, &id) in users.iter().enumerate() {
+        for (u, &id) in slots.iter().enumerate() {
             let nets: Vec<i64> = (0..k_count).map(|k| card_lines[m][k][u]).collect();
             let activity = cash_lines[m][u] + nets.iter().sum::<i64>();
-            let avail = carry[id] + assigned(m, id) + activity;
+            let avail = carry[&id] + assigned(m, id) + activity;
             let spending: Vec<i64> = nets.iter().map(|&x| (-x).max(0)).collect();
             let refunds: Vec<i64> = nets.iter().map(|&x| x.max(0)).collect();
             let funds =
-                carry[id] + assigned(m, id) + cash_lines[m][u] + refunds.iter().sum::<i64>();
+                carry[&id] + assigned(m, id) + cash_lines[m][u] + refunds.iter().sum::<i64>();
             let spent: i64 = spending.iter().sum();
             let funded = spent.min(funds.max(0));
             let mut left = funded;
@@ -545,24 +579,38 @@ fn model(server: &Server, e: &Edits) -> Expected {
             available.insert(id, avail);
             cash_overspending[m] += cash;
             activity_total[m] += activity;
-            by_id.insert(
-                id,
-                credit_entry(id, assigned(m, id), activity, avail, cash, credit),
+            let mut entry = credit_entry(
+                id.unwrap_or(""),
+                assigned(m, id),
+                activity,
+                avail,
+                cash,
+                credit,
             );
+            match id {
+                Some(id) => {
+                    by_id.insert(id, entry);
+                }
+                None => {
+                    entry["category_id"] = Value::Null;
+                    uncategorized_entries.push(entry);
+                }
+            }
         }
         for (id, card) in &categories {
             let Some(k) = card else { continue };
+            let id = Some(id.as_str());
             let activity = payment_activity[*k] - payments[m][*k];
-            let avail = carry[id.as_str()] + assigned(m, id) + activity;
+            let avail = carry[&id] + assigned(m, id) + activity;
             let cash = (-avail).max(0);
-            available.insert(id.as_str(), avail);
+            available.insert(id, avail);
             cash_overspending[m] += cash;
             by_id.insert(
-                id.as_str(),
-                credit_entry(id, assigned(m, id), activity, avail, cash, 0),
+                id.unwrap(),
+                credit_entry(id.unwrap(), assigned(m, id), activity, avail, cash, 0),
             );
         }
-        assigned_total[m] = categories.iter().map(|(id, _)| assigned(m, id)).sum();
+        assigned_total[m] = categories.iter().map(|(id, _)| assigned(m, Some(id))).sum();
         entries.push(
             categories
                 .iter()
@@ -591,6 +639,7 @@ fn model(server: &Server, e: &Edits) -> Expected {
             "assigned": assigned_total[m], "activity": activity_total[m],
             "cash_overspending_last_month": cos_last, "left_over_from_last_month": left_over,
             "assigned_in_future": in_future, "ready_to_assign": pool - in_future,
+            "uncategorized": uncategorized_entries[m],
             "categories": entries[m],
         }));
         left_over += net[m] - cos_last;
@@ -641,8 +690,11 @@ fn compare(mut check: impl FnMut(&Seen)) {
                     payments,
                 } = model(server, &edits);
                 let count = server.transactions(&edits.plan).len();
+                let uncategorized = server
+                    .transactions_where(&edits.plan, "uncategorized=true")
+                    .len();
                 eprintln!(
-                    "seed {seed:#x}, after {step} edits: {count} transactions; {} POSTs, {} PATCHes and {} DELETEs succeeded",
+                    "seed {seed:#x}, after {step} edits: {count} transactions, {uncategorized} uncategorized; {} POSTs, {} PATCHes and {} DELETEs succeeded",
                     edits.posted, edits.patched, edits.deleted
                 );
                 // The edits are valid but for a few; make sure enough of them took effect.
@@ -650,6 +702,11 @@ fn compare(mut check: impl FnMut(&Seen)) {
                     count >= 15 && edits.patched >= 10,
                     "seed {seed:#x}: only {count} transactions and {} PATCHes after {step} edits",
                     edits.patched
+                );
+                // And that Uncategorized has lines to model.
+                assert!(
+                    months.iter().any(|m| m["uncategorized"]["activity"] != 0),
+                    "seed {seed:#x}: no uncategorized lines after {step} edits"
                 );
                 for expected in months {
                     let month = expected["month"].as_str().unwrap().to_owned();
@@ -752,8 +809,24 @@ fn spec_12_5_edited_plans_match_the_model() {
     compare(|s| {
         let mut totals = s.expected.clone();
         totals.as_object_mut().unwrap().remove("categories");
+        totals.as_object_mut().unwrap().remove("uncategorized");
         assert_matches(&s.got, &totals, &s.what);
         assert_month_identity(&s.got);
+    });
+}
+
+#[test]
+fn spec_16_2_edited_plans_match_the_model() {
+    compare(|s| {
+        let got = s
+            .got
+            .get("uncategorized")
+            .unwrap_or_else(|| panic!("{}: no `uncategorized`: {}", s.what, s.got));
+        assert_matches(
+            got,
+            &s.expected["uncategorized"],
+            &format!("{}: uncategorized", s.what),
+        );
     });
 }
 

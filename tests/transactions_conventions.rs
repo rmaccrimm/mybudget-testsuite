@@ -655,13 +655,13 @@ fn spec_3_11_failed_transaction_post_creates_nothing() {
         named(json!({"category_id": b.visa_payment})),
         named(json!({"flag_color": "pink"})),
         named(json!({"memo": "x".repeat(501)})),
-        named(json!({"category_id": null})),
+        named(json!({"category_id": 5})),
         named(
             json!({"subtransactions": [{"amount": -2, "category_id": b.groceries}], "category_id": null}),
         ),
         json!({"account_id": b.house.id, "date": "2026-10-04", "amount": 1, "payee_name": "Brand New", "category_id": b.groceries}),
         json!({"account_id": b.checking.id, "date": "2026-10-04", "amount": 1, "payee_name": "Brand New", "payee_id": "nope"}),
-        json!({"account_id": b.checking.id, "date": "2026-10-04", "amount": 1, "payee_id": b.house.payee}),
+        json!({"account_id": b.checking.id, "date": "2026-10-04", "amount": 1, "payee_id": b.house.payee, "category_id": b.visa_payment}),
         json!({"account_id": b.checking.id, "date": "2026-10-04", "amount": 1, "payee_id": b.checking.payee}),
         json!({"account_id": b.checking.id, "date": "2026-10-04", "amount": 1, "payee_id": b.savings.payee, "memo": 5}),
     ] {
@@ -686,7 +686,7 @@ fn spec_3_11_failed_transaction_patch_changes_nothing() {
         ),
         (
             &plain,
-            json!({"payee_name": "Brand New", "category_id": null}),
+            json!({"payee_name": "Brand New", "category_id": b.visa_payment}),
         ),
         (
             &plain,
@@ -700,8 +700,14 @@ fn spec_3_11_failed_transaction_patch_changes_nothing() {
             &plain,
             json!({"subtransactions": [{"amount": -1, "category_id": b.groceries}], "category_id": b.groceries}),
         ),
-        (&out, json!({"payee_name": "Brand New"})),
-        (&out, json!({"payee_id": b.house.payee})),
+        (
+            &out,
+            json!({"payee_name": "Brand New", "category_id": b.visa_payment}),
+        ),
+        (
+            &out,
+            json!({"payee_id": b.house.payee, "category_id": "nope"}),
+        ),
         (&out, json!({"amount": 1000, "date": "2026-02-30"})),
         (
             &out,
