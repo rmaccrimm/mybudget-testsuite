@@ -81,26 +81,33 @@ fn spec_10_4_split_becomes_a_transfer_with_an_empty_array() {
 }
 
 #[test]
-fn spec_10_4_split_becoming_a_tracking_transfer_needs_a_category() {
+fn spec_10_4_split_becoming_a_tracking_transfer_without_a_category_is_uncategorized() {
     let server = Server::start();
     let b = Budget::new(&server);
     let txn = split(&server, &b);
-    let before = server.plan_snapshot(&b.plan);
-    let res = server.patch_transaction(
+    let got = server.patch_transaction_ok(
         &b.plan,
         &id_of(&txn),
         &json!({"payee_id": b.house.payee, "subtransactions": []}),
     );
-    assert_error(
-        &res,
-        400,
+    assert_matches(
+        &got,
+        &json!({"amount": -100, "category_id": null, "subtransactions": [], "transfer_account_id": b.house.id}),
         "PATCH split into a transfer to a tracking account without category_id",
     );
-    assert_eq!(
-        server.plan_snapshot(&b.plan),
-        before,
-        "the failed PATCH changed something"
+    let other = server.transaction(&b.plan, &str_field(&got, "transfer_transaction_id"));
+    assert_matches(
+        &other,
+        &json!({"account_id": b.house.id, "amount": 100, "category_id": null}),
+        "the tracking half",
     );
+}
+
+#[test]
+fn spec_10_4_split_becoming_a_tracking_transfer_takes_the_requests_category() {
+    let server = Server::start();
+    let b = Budget::new(&server);
+    let txn = split(&server, &b);
     let got = server.patch_transaction_ok(
         &b.plan,
         &id_of(&txn),

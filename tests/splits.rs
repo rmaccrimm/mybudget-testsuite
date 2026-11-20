@@ -249,10 +249,13 @@ fn spec_10_1_empty_subtransactions_is_not_a_split() {
         &json!({"category_id": b.groceries, "subtransactions": []}),
         "POST with []",
     );
+    // With no category, it's an ordinary transaction left uncategorized (8.2).
     let body = json!({"account_id": b.checking.id, "date": "2026-10-06", "amount": -1000, "subtransactions": []});
-    assert_error(
-        &server.post_transaction(&b.plan, &body),
-        400,
+    let res = server.post_transaction(&b.plan, &body);
+    assert_status(&res, 201, "POST with [] and no category");
+    assert_matches(
+        &res.json(),
+        &json!({"category_id": null, "subtransactions": [], "amount": -1000}),
         "POST with [] and no category",
     );
 }
@@ -425,21 +428,25 @@ fn spec_10_4_empty_array_makes_an_ordinary_transaction() {
 }
 
 #[test]
-fn spec_10_4_empty_array_needs_a_category_on_budget() {
+fn spec_10_4_empty_array_without_a_category_leaves_it_uncategorized() {
     let server = Server::start();
     let b = Budget::new(&server);
-    let txn = server.create_transaction(&b.plan, &split_body(&b));
     for body in [
         json!({"subtransactions": []}),
         json!({"subtransactions": [], "category_id": null}),
     ] {
-        let res = server.patch_transaction(&b.plan, &id_of(&txn), &body);
-        assert_error(&res, 400, &format!("PATCH {body}"));
+        let txn = server.create_transaction(&b.plan, &split_body(&b));
+        let got = server.patch_transaction_ok(&b.plan, &id_of(&txn), &body);
+        let mut want = spec_fields(&txn);
+        want["subtransactions"] = json!([]);
+        want["category_id"] = Value::Null;
+        assert_eq!(spec_fields(&got), want, "PATCH {body}");
+        assert_eq!(
+            spec_fields(&server.transaction(&b.plan, &id_of(&txn))),
+            want,
+            "GET after PATCH {body}"
+        );
     }
-    assert_eq!(
-        spec_fields(&server.transaction(&b.plan, &id_of(&txn))),
-        spec_fields(&txn)
-    );
 }
 
 #[test]

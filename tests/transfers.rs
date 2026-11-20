@@ -2,7 +2,7 @@
 
 use mybudget_testsuite::{
     Acct, Budget, Server, Value, assert_error, assert_matches, assert_status, id_of, ids_of, json,
-    spec_fields, str_field,
+    merged, spec_fields, str_field,
 };
 
 /// Creates a transfer of `amount` from `from` to `to` dated 2026-10-05, with `extra` fields;
@@ -379,7 +379,7 @@ fn spec_9_3_tracking_transfers_have_no_category() {
 }
 
 #[test]
-fn spec_9_3_on_budget_half_of_transfer_to_tracking_needs_a_category() {
+fn spec_9_3_on_budget_half_of_transfer_to_tracking_may_be_uncategorized() {
     let server = Server::start();
     let b = Budget::new(&server);
     for (from, to) in [
@@ -388,18 +388,43 @@ fn spec_9_3_on_budget_half_of_transfer_to_tracking_needs_a_category() {
         (&b.visa, &b.mortgage),
         (&b.mortgage, &b.wallet),
     ] {
-        let body = json!({"account_id": from.id, "date": "2026-10-05", "amount": -100, "payee_id": to.payee});
-        assert_error(
-            &server.post_transaction(&b.plan, &body),
-            400,
-            &format!("POST {from:?} -> {to:?} without category"),
-        );
-        let body = json!({"account_id": from.id, "date": "2026-10-05", "amount": -100, "payee_id": to.payee, "category_id": null});
-        assert_error(
-            &server.post_transaction(&b.plan, &body),
-            400,
-            &format!("POST {from:?} -> {to:?} with null category"),
-        );
+        for (extra, what) in [
+            (json!({}), "without category"),
+            (json!({"category_id": null}), "with null category"),
+        ] {
+            let res = server.post_transaction(
+                &b.plan,
+                &merged(
+                    &json!({"account_id": from.id, "date": "2026-10-05", "amount": -100, "payee_id": to.payee}),
+                    &extra,
+                ),
+            );
+            assert_status(&res, 201, &format!("POST {from:?} -> {to:?} {what}"));
+            let txn = res.json();
+            assert_eq!(txn["category_id"], Value::Null, "POST {what}: {txn}");
+            assert_eq!(txn["transfer_account_id"], json!(to.id), "{txn}");
+            let other = str_field(&txn, "transfer_transaction_id");
+            assert_eq!(
+                server.transaction(&b.plan, &id_of(&txn))["category_id"],
+                Value::Null
+            );
+            let other = server.transaction(&b.plan, &other);
+            assert_eq!(other["category_id"], Value::Null, "other half: {other}");
+            assert_eq!(other["account_id"], json!(to.id), "other half: {other}");
+        }
+    }
+}
+
+#[test]
+fn spec_9_3_on_budget_half_of_transfer_to_tracking_rejects_a_payment_category() {
+    let server = Server::start();
+    let b = Budget::new(&server);
+    for (from, to) in [
+        (&b.checking, &b.house),
+        (&b.house, &b.checking),
+        (&b.visa, &b.mortgage),
+        (&b.mortgage, &b.wallet),
+    ] {
         let body = json!({"account_id": from.id, "date": "2026-10-05", "amount": -100, "payee_id": to.payee,
                           "category_id": b.visa_payment});
         assert_error(
@@ -667,27 +692,49 @@ fn spec_9_5_payee_name_never_keeps_a_transfer() {
 }
 
 #[test]
-fn spec_9_5_on_budget_half_left_without_transfer_needs_a_category() {
+fn spec_9_5_on_budget_half_left_without_transfer_is_uncategorized() {
     let server = Server::start();
     let b = Budget::new(&server);
     let shop = id_of(&server.create_payee(&b.plan, "Shop"));
-    let (out, inn) = transfer(&server, &b, &b.checking, &b.savings, -100, json!({}));
     for change in [
         json!({"payee_id": shop}),
         json!({"payee_id": null}),
         json!({"payee_name": "Shop"}),
+        json!({"payee_id": shop, "category_id": null}),
     ] {
-        let res = server.patch_transaction(&b.plan, &id_of(&out), &change);
-        assert_error(&res, 400, &format!("PATCH {change} without category"));
+        let (out, inn) = transfer(&server, &b, &b.checking, &b.savings, -100, json!({}));
+        let got = server.patch_transaction_ok(&b.plan, &id_of(&out), &change);
+        let want_payee = if change["payee_id"].is_null() && change.get("payee_name").is_none() {
+            Value::Null
+        } else {
+            json!(shop)
+        };
+        let mut want = spec_fields(&out);
+        want["payee_id"] = want_payee;
+        want["transfer_account_id"] = Value::Null;
+        want["transfer_transaction_id"] = Value::Null;
+        assert_eq!(want["category_id"], Value::Null, "{out}");
+        assert_eq!(spec_fields(&got), want, "PATCH {change}");
+        assert_eq!(
+            spec_fields(&server.transaction(&b.plan, &id_of(&out))),
+            want,
+            "GET after PATCH {change}"
+        );
+        gone(&server, &b, &id_of(&inn), "GET the deleted other half");
     }
-    assert_eq!(
-        spec_fields(&server.transaction(&b.plan, &id_of(&out))),
-        spec_fields(&out)
+    // The same request can give it a category.
+    let (out, inn) = transfer(&server, &b, &b.checking, &b.savings, -100, json!({}));
+    let got = server.patch_transaction_ok(
+        &b.plan,
+        &id_of(&out),
+        &json!({"payee_id": shop, "category_id": b.groceries}),
     );
-    assert_eq!(
-        spec_fields(&server.transaction(&b.plan, &id_of(&inn))),
-        spec_fields(&inn)
+    assert_matches(
+        &got,
+        &json!({"category_id": b.groceries, "transfer_account_id": null, "payee_id": shop}),
+        "PATCH with a category",
     );
+    gone(&server, &b, &id_of(&inn), "GET the deleted other half");
 }
 
 #[test]
@@ -768,20 +815,32 @@ fn spec_9_5_another_transfer_payee_moves_the_other_half() {
 }
 
 #[test]
-fn spec_9_5_moving_to_a_tracking_account_needs_a_category() {
+fn spec_9_5_moving_to_a_tracking_account_without_a_category_is_uncategorized() {
     let server = Server::start();
     let b = Budget::new(&server);
     let (out, inn) = transfer(&server, &b, &b.checking, &b.savings, -100, json!({}));
-    let res = server.patch_transaction(&b.plan, &id_of(&out), &json!({"payee_id": b.house.payee}));
-    assert_error(
-        &res,
-        400,
+    let got =
+        server.patch_transaction_ok(&b.plan, &id_of(&out), &json!({"payee_id": b.house.payee}));
+    assert_matches(
+        &got,
+        &json!({"category_id": null, "transfer_account_id": b.house.id, "payee_id": b.house.payee}),
         "PATCH to a tracking account's transfer payee without category",
     );
-    assert_eq!(
-        spec_fields(&server.transaction(&b.plan, &id_of(&inn))),
-        spec_fields(&inn)
+    let new_half = server.transaction(&b.plan, &str_field(&got, "transfer_transaction_id"));
+    assert_matches(
+        &new_half,
+        &json!({"account_id": b.house.id, "amount": 100, "category_id": null,
+                "transfer_account_id": b.checking.id, "transfer_transaction_id": id_of(&out)}),
+        "new half",
     );
+    gone(&server, &b, &id_of(&inn), "GET the old other half");
+}
+
+#[test]
+fn spec_9_5_moving_to_a_tracking_account_takes_the_requests_category() {
+    let server = Server::start();
+    let b = Budget::new(&server);
+    let (out, inn) = transfer(&server, &b, &b.checking, &b.savings, -100, json!({}));
     let got = server.patch_transaction_ok(
         &b.plan,
         &id_of(&out),
@@ -862,16 +921,6 @@ fn spec_9_5_ordinary_tracking_transaction_becomes_a_transfer() {
         &b.plan,
         &json!({"account_id": b.house.id, "date": "2026-10-07", "amount": 900}),
     );
-    let res = server.patch_transaction(
-        &b.plan,
-        &id_of(&txn),
-        &json!({"payee_id": b.checking.payee}),
-    );
-    assert_error(
-        &res,
-        400,
-        "PATCH tracking transaction into a transfer to Checking without category",
-    );
     let got = server.patch_transaction_ok(
         &b.plan,
         &id_of(&txn),
@@ -884,6 +933,32 @@ fn spec_9_5_ordinary_tracking_transaction_becomes_a_transfer() {
         &json!({"account_id": b.checking.id, "amount": -900, "category_id": b.groceries}),
         "on-budget half",
     );
+}
+
+#[test]
+fn spec_9_5_ordinary_tracking_transaction_becomes_an_uncategorized_transfer() {
+    let server = Server::start();
+    let b = Budget::new(&server);
+    for to in [&b.checking, &b.visa] {
+        let txn = server.create_transaction(
+            &b.plan,
+            &json!({"account_id": b.house.id, "date": "2026-10-07", "amount": 900}),
+        );
+        let got =
+            server.patch_transaction_ok(&b.plan, &id_of(&txn), &json!({"payee_id": to.payee}));
+        assert_matches(
+            &got,
+            &json!({"category_id": null, "transfer_account_id": to.id}),
+            "tracking half",
+        );
+        let other = server.transaction(&b.plan, &str_field(&got, "transfer_transaction_id"));
+        assert_matches(
+            &other,
+            &json!({"account_id": to.id, "amount": -900, "category_id": null,
+                    "transfer_transaction_id": id_of(&txn)}),
+            "on-budget half",
+        );
+    }
 }
 
 #[test]

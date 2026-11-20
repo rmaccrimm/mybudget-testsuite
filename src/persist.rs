@@ -460,8 +460,9 @@ pub fn is_lowercase_v4_uuid(id: &str) -> bool {
 // ---------------------------------------------------------------------------
 // Everything a server serves, to compare before and after a restart.
 
-/// Every field sections 4 to 13 name in a response.
-const KNOWN_FIELDS: [&str; 41] = [
+/// Every field sections 4 to 13 and 16 name in a response.
+const KNOWN_FIELDS: [&str; 42] = [
+    "uncategorized",
     "account_id",
     "date",
     "amount",

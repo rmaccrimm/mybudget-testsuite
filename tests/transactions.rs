@@ -421,24 +421,32 @@ fn spec_8_2_creates_income_matching_example() {
 }
 
 #[test]
-fn spec_8_2_on_budget_transaction_requires_a_category() {
+fn spec_8_2_on_budget_transaction_may_have_no_category() {
     let server = Server::start();
     let b = Budget::new(&server);
+    let mut made = 0;
     for account in [&b.checking, &b.savings, &b.wallet, &b.visa, &b.loc] {
         let body = json!({"account_id": account.id, "date": "2026-10-04", "amount": -1000});
-        assert_error(
-            &server.post_transaction(&b.plan, &body),
-            400,
-            &format!("POST without category in {account:?}"),
-        );
-        let body = with(&body, "category_id", Some(Value::Null));
-        assert_error(
-            &server.post_transaction(&b.plan, &body),
-            400,
-            &format!("POST null category in {account:?}"),
-        );
+        for (body, what) in [
+            (body.clone(), "without category"),
+            (
+                with(&body, "category_id", Some(Value::Null)),
+                "null category",
+            ),
+        ] {
+            let res = server.post_transaction(&b.plan, &body);
+            assert_status(&res, 201, &format!("POST {what} in {account:?}"));
+            let txn = res.json();
+            assert_eq!(txn["category_id"], Value::Null, "POST {what}: {txn}");
+            assert_eq!(
+                server.transaction(&b.plan, &id_of(&txn))["category_id"],
+                Value::Null,
+                "GET after POST {what} in {account:?}"
+            );
+            made += 1;
+        }
     }
-    assert!(server.transactions(&b.plan).is_empty());
+    assert_eq!(server.transactions(&b.plan).len(), made);
 }
 
 #[test]
@@ -1182,17 +1190,34 @@ fn spec_8_6_left_out_fields_keep_their_values() {
 }
 
 #[test]
-fn spec_8_6_on_budget_category_cannot_be_removed() {
+fn spec_8_6_on_budget_category_can_be_removed_and_set_again() {
     let server = Server::start();
     let b = Budget::new(&server);
     for account in [&b.checking, &b.wallet, &b.visa] {
         let body = json!({"account_id": account.id, "date": "2026-10-04", "amount": -1000, "category_id": b.groceries});
         let txn = server.create_transaction(&b.plan, &body);
-        let res = server.patch_transaction(&b.plan, &id_of(&txn), &json!({"category_id": null}));
-        assert_error(&res, 400, &format!("PATCH category_id null in {account:?}"));
+        let id = id_of(&txn);
+        let got = server.patch_transaction_ok(&b.plan, &id, &json!({"category_id": null}));
+        let mut want = spec_fields(&txn);
+        want["category_id"] = Value::Null;
         assert_eq!(
-            server.transaction(&b.plan, &id_of(&txn))["category_id"],
-            json!(b.groceries)
+            spec_fields(&got),
+            want,
+            "PATCH category_id null in {account:?}"
+        );
+        assert_eq!(spec_fields(&server.transaction(&b.plan, &id)), want);
+        // A PATCH leaving category_id out keeps it null.
+        let got = server.patch_transaction_ok(&b.plan, &id, &json!({"memo": "still none"}));
+        assert_eq!(
+            got["category_id"],
+            Value::Null,
+            "PATCH memo in {account:?}: {got}"
+        );
+        let got = server.patch_transaction_ok(&b.plan, &id, &json!({"category_id": b.household}));
+        assert_eq!(got["category_id"], json!(b.household), "{got}");
+        assert_eq!(
+            server.transaction(&b.plan, &id)["category_id"],
+            json!(b.household)
         );
     }
 }
