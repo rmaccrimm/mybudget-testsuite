@@ -106,6 +106,74 @@ fn spec_17_15_imports_survive_a_restart() {
     );
 }
 
+/// A bank statement without `BANKID`, for account `5555`, with one transaction.
+fn no_bank_id_file() -> Vec<u8> {
+    let stmt = "<STMTRS><CURDEF>USD<BANKACCTFROM><ACCTID>5555<ACCTTYPE>SAVINGS</BANKACCTFROM>\n\
+                <BANKTRANLIST><STMTTRN><DTPOSTED>20261011<TRNAMT>-7.25<FITID>S1<NAME>KIOSK\
+                </STMTTRN></BANKTRANLIST></STMTRS>\n";
+    sgml(&format!("<OFX>{stmt}</OFX>\n"))
+}
+
+#[test]
+fn spec_17_15_matches_and_remembered_options_survive_a_restart() {
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    let e = ExamplePlan::new(&s);
+    // The example with swap_payee_memo: the Corner Shop transaction is matched.
+    let stmt = s.import_with(
+        &e.plan,
+        &example_file(),
+        json!({"account_id": e.checking, "swap_payee_memo": true}),
+    );
+    assert_eq!(listed_in(&stmt, "matched").len(), 1, "test premise: {stmt}");
+    let visa = id_of(&s.add_account(&e.plan, "Visa", "creditCard", 0));
+    s.import_with(
+        &e.plan,
+        &card_file(),
+        json!({"account_id": visa, "invert_amounts": true}),
+    );
+    let savings = id_of(&s.add_account(&e.plan, "Savings", "savings", 0));
+    s.import_with(
+        &e.plan,
+        &no_bank_id_file(),
+        json!({"account_id": savings, "swap_payee_memo": true, "invert_amounts": true}),
+    );
+    let state = |s: &Server| {
+        json!({
+            "transactions": s.transactions(&e.plan),
+            "example": s.preview_first(&e.plan, &example_file()),
+            "card": s.preview_first(&e.plan, &card_file()),
+            "no bank id": s.preview_first(&e.plan, &no_bank_id_file()),
+        })
+    };
+    let before = state(&s);
+    assert_matches(
+        &before,
+        &json!({
+            "example": {"account_id": e.checking, "swap_payee_memo": true, "invert_amounts": false},
+            "card": {"account_id": visa, "swap_payee_memo": false, "invert_amounts": true},
+            "no bank id": {"bank_id": null, "account_id": savings, "swap_payee_memo": true,
+                           "invert_amounts": true},
+        }),
+        "test premise: the previews before the restart",
+    );
+    let shop = s.transaction(&e.plan, &e.shop_txn);
+    assert_eq!(
+        shop["import"]["matched"],
+        json!(true),
+        "test premise: {shop}"
+    );
+    s.restart();
+    assert_eq!(
+        state(&s),
+        before,
+        "transactions and previews after a restart"
+    );
+    // The match is still a match: it can be undone.
+    let res = s.unmatch(&e.plan, &e.shop_txn);
+    assert_status(&res, 200, "unmatch after a restart");
+}
+
 #[test]
 fn spec_17_15_migrating_to_version_1_drops_the_import_data() {
     let dir = DataDir::new();

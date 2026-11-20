@@ -1187,6 +1187,106 @@ fn spec_17_3_of_a_repeated_element_the_first_that_is_not_absent_counts() {
     }
 }
 
+#[test]
+fn spec_17_3_a_value_holding_only_other_elements_is_empty_so_absent() {
+    // A value is only the text an element holds directly, and an element 17.4 doesn't name
+    // is ignored with everything inside it. So a NAME (or any other element 17.4 reads a
+    // value from) holding nothing but such an element has an empty value: it is absent, and
+    // the next one counts.
+    let c = Ctx::new();
+    let file = bank_file(
+        "<STMTTRN><TRNTYPE><XT>CREDIT</XT></TRNTYPE><TRNTYPE>DEBIT\
+         <DTPOSTED><XD>20261009</XD></DTPOSTED><DTPOSTED>20261005\
+         <TRNAMT><XA>-9.00</XA></TRNAMT><TRNAMT>-5.00\
+         <FITID><XF>WRONG</XF></FITID><FITID>F1\
+         <NAME><XN>WRONG NAME</XN></NAME><NAME>SHOP\
+         <MEMO> <XM>WRONG MEMO</XM> </MEMO><MEMO>LUNCH</STMTTRN>\n",
+    );
+    assert_matches(
+        &Value::Array(c.txns(&file)),
+        &json!([{"import_id": "F1", "type": "DEBIT", "date": "2026-10-05", "amount": -5000,
+                 "name": "SHOP", "memo": "LUNCH"}]),
+        "values holding only elements 17.4 doesn't name, then real ones",
+    );
+    let stmt = "<STMTRS><CURDEF><XC>CAD</XC></CURDEF><CURDEF>USD\
+                <BANKACCTFROM><BANKID><XB>9</XB></BANKID><BANKID>021000021\
+                <ACCTID><XI>WRONG</XI></ACCTID><ACCTID>1234\
+                <ACCTTYPE><XY>SAVINGS</XY></ACCTTYPE><ACCTTYPE>CHECKING</BANKACCTFROM>\n\
+                <BANKTRANLIST><DTSTART><XS>20260901</XS></DTSTART><DTSTART>20261001\
+                <DTEND><XE>20260930</XE></DTEND><DTEND>20261031</BANKTRANLIST>\n\
+                <LEDGERBAL><BALAMT><XL>9.00</XL></BALAMT><BALAMT>2.00\
+                <DTASOF><XO>20260930</XO></DTASOF><DTASOF>20261031</LEDGERBAL></STMTRS>\n";
+    assert_matches(
+        &c.first(&sgml(&format!("<OFX>{stmt}</OFX>"))),
+        &json!({"currency_code": "USD", "bank_id": "021000021", "account_number": "1234",
+                "account_type": "CHECKING", "start_date": "2026-10-01", "end_date": "2026-10-31",
+                "ledger_balance": 2000, "ledger_balance_date": "2026-10-31"}),
+        "a statement's values holding only elements 17.4 doesn't name, then real ones",
+    );
+    // With nothing after it, such an element is simply absent.
+    let file = bank_file(
+        "<STMTTRN><DTPOSTED>20261005<TRNAMT>-5.00<FITID>F1<NAME><XN>WRONG</XN></NAME></STMTTRN>\n",
+    );
+    assert_eq!(
+        name_read(&c, &file),
+        Value::Null,
+        "a NAME holding only an XN"
+    );
+    c.rejects(
+        &bank_file("<STMTTRN><DTPOSTED>20261005<TRNAMT><XA>-5.00</XA></TRNAMT></STMTTRN>\n"),
+        "a TRNAMT holding only an element 17.4 doesn't name",
+    );
+}
+
+#[test]
+fn spec_17_3_a_value_is_the_text_the_element_holds_directly() {
+    let c = Ctx::new();
+    let cases = [
+        // With its own end tag, a NAME holds the text on both sides of an ignored element.
+        (
+            "<NAME>CORNER <XN>junk</XN>SHOP</NAME><MEMO>M",
+            json!("CORNER SHOP"),
+            json!("M"),
+        ),
+        (
+            " <NAME> AB <XN>x</XN> CD </NAME><MEMO>M",
+            json!("AB  CD"),
+            json!("M"),
+        ),
+        // An ignored element with no end tag holds only its own text up to the next tag.
+        (
+            "<NAME>SHOP<XN>junk</NAME><MEMO>M",
+            json!("SHOP"),
+            json!("M"),
+        ),
+        // A NAME with no end tag holds only the text before the next tag.
+        (
+            "<NAME>SHOP<XN>junk</XN>MORE<MEMO>M",
+            json!("SHOP"),
+            json!("M"),
+        ),
+    ];
+    for (written, name, memo) in cases {
+        let file = bank_file(&format!(
+            "<STMTTRN><DTPOSTED>20261005<TRNAMT>-5.00<FITID>F1{written}</STMTTRN>\n"
+        ));
+        assert_matches(
+            &Value::Array(c.txns(&file)),
+            &json!([{"name": name, "memo": memo, "amount": -5000}]),
+            &format!("the STMTTRN ending {written:?}"),
+        );
+    }
+    // The same in an amount, which is still valid.
+    let file = bank_file(
+        "<STMTTRN><DTPOSTED>20261005</DTPOSTED><TRNAMT>-64<XA>1</XA>.99</TRNAMT><FITID>F1</STMTTRN>\n",
+    );
+    assert_matches(
+        &Value::Array(c.txns(&file)),
+        &json!([{"amount": -64990}]),
+        "a TRNAMT split by an ignored element",
+    );
+}
+
 // ---- 17.4 ----
 
 #[test]
