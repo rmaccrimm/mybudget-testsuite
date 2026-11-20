@@ -774,6 +774,75 @@ fn spec_17_3_comments_and_processing_instructions_are_skipped() {
 }
 
 #[test]
+fn spec_17_3_a_comment_or_processing_instruction_inside_a_value_is_skipped_and_the_value_carries_on()
+ {
+    let c = Ctx::new();
+    // NAME values, written without an end tag (the next tag is MEMO) and with one.
+    let cases = [
+        ("AB<!-- x -->CD", json!("ABCD")),
+        ("AB<?x?>CD", json!("ABCD")),
+        ("AB<?app note=\"a > b\"?>CD", json!("ABCD")),
+        ("A<!-- 1 -->B<?p q?>C<!--2-->D", json!("ABCD")),
+        ("AB<!-- <MEMO>WRONG</NAME></STMTTRN> -->CD", json!("ABCD")),
+        ("AB<!-- x --><?y?>CD", json!("ABCD")),
+        ("AB <!-- x --> CD", json!("AB  CD")),
+        ("<!-- x -->AB", json!("AB")),
+        (" <!-- x --> AB <?y?> ", json!("AB")),
+        ("A&amp;<!-- x -->B", json!("A&B")),
+        ("<!-- x -->", json!(null)),
+        (" <?y?> <!-- x --> ", json!(null)),
+    ];
+    for (written, want) in cases {
+        for end_tag in ["", "</NAME>"] {
+            let file = bank_file(&stmttrn(&[
+                ("DTPOSTED", "20261005"),
+                ("TRNAMT", "-5.00"),
+                ("FITID", "F1"),
+                ("NAME", &format!("{written}{end_tag}")),
+                ("MEMO", "MEMO"),
+            ]));
+            assert_matches(
+                &Value::Array(c.txns(&file)),
+                &json!([{"name": want, "memo": "MEMO"}]),
+                &format!("the NAME {written:?}{end_tag}"),
+            );
+        }
+    }
+    // In every value 17.4 reads, so a date or amount split by one is still valid.
+    let file = bank_file(&stmttrn(&[
+        ("TRNTYPE", "DE<!-- x -->BIT"),
+        ("DTPOSTED", "2026<?x?>1005<!-- noon -->120000"),
+        ("TRNAMT", "-6<!-- x -->4.<?y?>99"),
+        ("FITID", "F<!-- x -->1"),
+        ("NAME", "N<!-- x -->1"),
+        ("MEMO", "M<?x?>1"),
+    ]));
+    assert_matches(
+        &Value::Array(c.txns(&file)),
+        &json!([{"type": "DEBIT", "date": "2026-10-05", "amount": -64990, "import_id": "F1",
+                 "name": "N1", "memo": "M1"}]),
+        "comments inside the type, date, amount, FITID, name and memo",
+    );
+    let stmt = "<STMTRS><CURDEF>U<!-- x -->SD\
+                <BANKACCTFROM><BANKID>0210<?x?>00021<ACCTID>12<!-- x -->34<ACCTTYPE>CHECK<!-- x -->ING</BANKACCTFROM>\n\
+                <BANKTRANLIST><DTSTART>2026<!-- x -->1001<DTEND>202610<?x?>31</BANKTRANLIST>\n\
+                <LEDGERBAL><BALAMT>41<!-- x -->15.01<DTASOF>2026<!-- x -->1031</LEDGERBAL></STMTRS>\n";
+    assert_matches(
+        &c.first(&sgml(&format!("<OFX>{stmt}</OFX>"))),
+        &json!({"currency_code": "USD", "bank_id": "021000021", "account_number": "1234",
+                "account_type": "CHECKING", "start_date": "2026-10-01", "end_date": "2026-10-31",
+                "ledger_balance": 4115010, "ledger_balance_date": "2026-10-31"}),
+        "comments inside a statement's values",
+    );
+    // The same in an OFX 2.x file.
+    let file = xml_with_name(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        b"CORNER<!-- x --> SHOP<?y?> #42",
+    );
+    assert_eq!(name_read(&c, &file), "CORNER SHOP #42", "in OFX 2.x");
+}
+
+#[test]
 fn spec_17_3_an_element_without_an_end_tag_holds_only_the_text_up_to_the_next_tag() {
     let c = Ctx::new();
     // A MEMO with no end tag, right before the next tag, is empty, so absent.
@@ -1038,6 +1107,84 @@ fn spec_17_3_when_an_element_appears_more_than_once_the_first_counts() {
         "<STMTTRN><DTPOSTED>20261005<TRNAMT>-5.00<PAYEE><NAME>FROM PAYEE</PAYEE><NAME>OWN NAME</STMTTRN>\n",
     );
     assert_eq!(name_read(&c, &file), "OWN NAME", "NAME after PAYEE");
+}
+
+#[test]
+fn spec_17_3_of_a_repeated_element_the_first_that_is_not_absent_counts() {
+    let c = Ctx::new();
+    let file = bank_file(&stmttrn(&[
+        ("TRNTYPE", ""),
+        ("TRNTYPE", "CREDIT"),
+        ("TRNTYPE", "DEBIT"),
+        ("DTPOSTED", " "),
+        ("DTPOSTED", "20261006"),
+        ("DTPOSTED", "20261007"),
+        ("TRNAMT", ""),
+        ("TRNAMT", "-6.00"),
+        ("TRNAMT", "-7.00"),
+        ("FITID", "&#32;"),
+        ("FITID", "B"),
+        ("FITID", "C"),
+        ("NAME", "</NAME>"),
+        ("NAME", "<!-- x -->"),
+        ("NAME", "N3"),
+        ("NAME", "N4"),
+        ("MEMO", "&nbsp;"),
+        ("MEMO", "M2"),
+        ("MEMO", "M3"),
+    ]));
+    assert_matches(
+        &Value::Array(c.txns(&file)),
+        &json!([{"import_id": "B", "type": "CREDIT", "date": "2026-10-06", "amount": -6000,
+                 "name": "N3", "memo": "M2"}]),
+        "repeated elements, the first ones empty",
+    );
+    let stmt = "<STMTRS><CURDEF><CURDEF> <CURDEF>EUR<CURDEF>USD\
+                <BANKACCTFROM><BANKID><BANKID>9<BANKID>8<ACCTID> <ACCTID>5678<ACCTID>1234\
+                <ACCTTYPE></ACCTTYPE><ACCTTYPE>SAVINGS<ACCTTYPE>CHECKING</BANKACCTFROM>\n\
+                <BANKTRANLIST><DTSTART> <DTSTART>20261002<DTSTART>20261001\
+                <DTEND></DTEND><DTEND>20261030<DTEND>20261031</BANKTRANLIST>\n\
+                <LEDGERBAL><BALAMT> <BALAMT>2.00<BALAMT>3.00<DTASOF><DTASOF>20261030<DTASOF>20261031\
+                </LEDGERBAL></STMTRS>\n";
+    assert_matches(
+        &c.first(&sgml(&format!("<OFX>{stmt}</OFX>"))),
+        &json!({"currency_code": "EUR", "bank_id": "9", "account_number": "5678",
+                "account_type": "SAVINGS", "start_date": "2026-10-02", "end_date": "2026-10-30",
+                "ledger_balance": 2000, "ledger_balance_date": "2026-10-30"}),
+        "a statement's repeated elements, the first ones empty",
+    );
+    let card = "<CCSTMTRS><CCACCTFROM><ACCTID><ACCTID>CARD-2<ACCTID>CARD-3</CCACCTFROM></CCSTMTRS>";
+    assert_matches(
+        &c.first(&sgml(&format!("<OFX>{card}</OFX>"))),
+        &json!({"type": "credit_card", "account_number": "CARD-2"}),
+        "a credit card's repeated ACCTID, the first empty",
+    );
+    // The NAME inside PAYEE, when the STMTTRN's own NAME is absent.
+    let file = bank_file(
+        "<STMTTRN><DTPOSTED>20261005<TRNAMT>-5.00<NAME> <PAYEE><NAME><NAME>P2<NAME>P3</PAYEE></STMTTRN>\n",
+    );
+    assert_eq!(name_read(&c, &file), "P2", "PAYEE's repeated NAME");
+    // The first that isn't absent counts even when it isn't valid.
+    for (what, fields) in [
+        (
+            "an invalid DTPOSTED before a valid one",
+            [
+                ("DTPOSTED", "garbage"),
+                ("DTPOSTED", "20261005"),
+                ("TRNAMT", "-5.00"),
+            ],
+        ),
+        (
+            "an invalid TRNAMT before a valid one",
+            [
+                ("DTPOSTED", "20261005"),
+                ("TRNAMT", "1,234.56"),
+                ("TRNAMT", "-5.00"),
+            ],
+        ),
+    ] {
+        c.rejects(&bank_file(&stmttrn(&fields)), what);
+    }
 }
 
 // ---- 17.4 ----
@@ -1425,11 +1572,15 @@ fn spec_17_5_an_invalid_date_returns_400() {
 #[test]
 fn spec_17_5_amounts_become_milliunits() {
     let c = Ctx::new();
-    let cases: [(&str, i64); 25] = [
+    let cases: [(&str, i64); 29] = [
         ("-64.99", -64990),
         ("+1800", 1800000),
         ("12,5", 12500),
         (".5", 500),
+        ("5.", 5000),
+        ("-5,", -5000),
+        ("+12.", 12000),
+        ("0.", 0),
         ("-.5", -500),
         ("+,25", 250),
         ("-1,5", -1500),

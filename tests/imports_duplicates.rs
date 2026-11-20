@@ -392,6 +392,55 @@ fn spec_17_9_the_first_check_runs_over_the_statement_before_the_second() {
 }
 
 #[test]
+fn spec_17_9_duplicates_are_listed_in_file_order_whichever_check_found_them() {
+    let c = Ctx::new();
+    let a = c.account();
+    let seeds = c.import(
+        &a,
+        &(trn("OLD", "20261005", "-5.00", "OLD")
+            + &trn("KEEP", "20261020", "-7.00", "KEEP")
+            + &trn("THREE", "20261010", "-3.00", "THREE")),
+        json!({}),
+    );
+    let made = listed_in(&seeds, "imported");
+    assert_eq!(made.len(), 3, "test premise: {seeds}");
+    let stmt = c.import(
+        &a,
+        &(trn("ZETA", "20261006", "-5.00", "ZETA") // the second check: OLD
+            + &trn("KEEP", "20261020", "-7.00", "KEEP") // the first check
+            + &trn("NEWONE", "20261025", "-9.00", "NEWONE") // created
+            + &trn("ALPHA", "20261011", "-3.00", "ALPHA") // the second check: THREE
+            + &trn("NEWONE", "20261026", "-8.00", "AGAIN")), // the first check: made just now
+        json!({}),
+    );
+    let created = listed_in(&stmt, "imported");
+    assert_eq!(created.len(), 1, "{stmt}");
+    let got: Vec<(Value, Value)> = listed_in(&stmt, "duplicates")
+        .iter()
+        .map(|d| (d["id"].clone(), d["transaction_id"].clone()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            dup("ZETA", &made[0]),
+            dup("KEEP", &made[1]),
+            dup("ALPHA", &made[2]),
+            dup("NEWONE", &created[0]),
+        ],
+        "duplicates in file order: {stmt}"
+    );
+    assert_matches(
+        &stmt,
+        &json!({"duplicates": [
+            {"id": "ZETA", "date": "2026-10-06", "amount": -5000, "payee_name": "ZETA"},
+            {"id": "KEEP", "date": "2026-10-20", "amount": -7000, "payee_name": "KEEP"},
+            {"id": "ALPHA", "date": "2026-10-11", "amount": -3000, "payee_name": "ALPHA"},
+            {"id": "NEWONE", "date": "2026-10-26", "amount": -8000, "payee_name": "AGAIN"}]}),
+        "each duplicate's bank data",
+    );
+}
+
+#[test]
 fn spec_17_9_the_closest_date_wins_then_the_one_created_first() {
     let c = Ctx::new();
     // The closest, though created second.
