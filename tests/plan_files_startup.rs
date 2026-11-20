@@ -320,7 +320,7 @@ fn spec_15_7_files_with_a_newer_schema_version_are_skipped_and_left_alone() {
     build_rich_plan(&s, "Future");
     s.plan_id("Far");
     s.kill();
-    set_user_version(dir.file("Future.sqlite"), 2);
+    set_user_version(dir.file("Future.sqlite"), 3);
     set_user_version(dir.file("Far.sqlite"), 1000);
     let skipped = ["Future.sqlite", "Far.sqlite"];
     let was = contents(&dir, &skipped);
@@ -339,7 +339,7 @@ fn spec_15_7_files_with_a_newer_schema_version_are_skipped_and_left_alone() {
         assert_reported(&s, name);
     }
     assert_unchanged(&dir, &skipped, &was, "after startup");
-    assert_eq!(user_version(dir.file("Future.sqlite")), 2);
+    assert_eq!(user_version(dir.file("Future.sqlite")), 3);
 }
 
 #[test]
@@ -469,7 +469,7 @@ fn spec_15_7_copies_skipped_for_another_reason_do_not_hide_the_plan() {
     for name in copies {
         copy_file(&original, dir.file(name));
     }
-    set_user_version(dir.file("Newer.sqlite"), 2);
+    set_user_version(dir.file("Newer.sqlite"), 3);
     set_user_version(dir.file("Far newer.sqlite"), 1000);
     break_past_the_plan_row(&dir.file("Broken.sqlite"), "Household");
     zero_all_but_the_first_page(dir.file("Wrecked.sqlite"));
@@ -526,7 +526,7 @@ fn spec_15_7_a_copy_is_served_when_its_original_is_skipped_for_another_reason() 
     }
     // Each original is skipped for a different reason; each copy is the only file the
     // server can use that holds its plan.
-    set_user_version(dir.file("Household.sqlite"), 2);
+    set_user_version(dir.file("Household.sqlite"), 3);
     break_past_the_plan_row(&dir.file("Cottage.sqlite"), "Cottage");
     let readable = ["Household.sqlite", "Cottage.sqlite"];
     let was = contents(&dir, &readable);
@@ -662,7 +662,7 @@ fn spec_15_7_usable_copies_are_skipped_beside_unusable_ones() {
     for name in ["Copy.sqlite", "Newer.sqlite", "Broken.sqlite"] {
         copy_file(dir.file("Household.sqlite"), dir.file(name));
     }
-    set_user_version(dir.file("Newer.sqlite"), 2);
+    set_user_version(dir.file("Newer.sqlite"), 3);
     break_past_the_plan_row(&dir.file("Broken.sqlite"), "Household");
     let files = [
         "Household.sqlite",
@@ -719,7 +719,7 @@ fn spec_15_7_a_skipped_files_name_still_counts_as_taken() {
     let mut s = dir.start();
     s.plan_id("Garden");
     s.kill();
-    set_user_version(dir.file("Garden.sqlite"), 2);
+    set_user_version(dir.file("Garden.sqlite"), 3);
     fs::write(dir.file("Household.sqlite"), b"junk").unwrap();
     let skipped = ["Garden.sqlite", "Household.sqlite"];
     let was = contents(&dir, &skipped);
@@ -753,31 +753,33 @@ fn spec_15_7_a_skipped_files_name_still_counts_as_taken() {
 // ---- 15.8 ----
 
 #[test]
-fn spec_15_8_plan_files_record_schema_version_1() {
+fn spec_15_8_plan_files_record_the_latest_schema_version_2() {
+    // Version 2 (17.15) holds imports, which every plan can have, so every plan file the
+    // server writes is at version 2.
     let dir = DataDir::new();
     let mut s = dir.start();
     let empty = s.plan_id("Empty");
     assert_eq!(
         user_version(dir.file("Empty.sqlite")),
-        1,
+        2,
         "a new plan's file"
     );
     build_rich_plan(&s, "Household");
     assert_eq!(
         user_version(dir.file("Household.sqlite")),
-        1,
+        2,
         "a plan's file after many changes"
     );
     s.patch_ok(&format!("/plans/{empty}"), &json!({"name": "Bare"}));
     assert_eq!(
         user_version(dir.file("Bare.sqlite")),
-        1,
+        2,
         "a renamed plan's file"
     );
     s.restart();
     s.list("/plans");
     for name in ["Bare.sqlite", "Household.sqlite"] {
-        assert_eq!(user_version(dir.file(name)), 1, "{name} after a restart");
+        assert_eq!(user_version(dir.file(name)), 2, "{name} after a restart");
     }
 }
 
@@ -879,8 +881,8 @@ fn spec_15_9_example_migrating_a_file_to_its_own_version_changes_nothing() {
     let (dir, mut s, before) = two_plans();
     let household = dir.file("Household.sqlite");
     let dumps = [dump(&household), dump(dir.file("Garden.sqlite"))];
-    let finished = migrate(&household, "1");
-    finished.assert_succeeded("migrate Household.sqlite 1");
+    let finished = migrate(&household, "2");
+    finished.assert_succeeded("migrate Household.sqlite 2");
     assert!(
         !finished.printed_listening(),
         "migrate printed {:?}",
@@ -889,9 +891,9 @@ fn spec_15_9_example_migrating_a_file_to_its_own_version_changes_nothing() {
     // A relative path, from the working directory.
     let finished = Launch::new()
         .current_dir(dir.path())
-        .args(["migrate", "Garden.sqlite", "1"])
+        .args(["migrate", "Garden.sqlite", "2"])
         .run_unless_listening(EXIT_TIMEOUT);
-    finished.assert_succeeded("migrate Garden.sqlite 1, run in the data directory");
+    finished.assert_succeeded("migrate Garden.sqlite 2, run in the data directory");
     assert_eq!(dump(&household), dumps[0], "Household.sqlite changed");
     assert_eq!(
         dump(dir.file("Garden.sqlite")),
@@ -902,7 +904,7 @@ fn spec_15_9_example_migrating_a_file_to_its_own_version_changes_nothing() {
     assert_same_data(
         &s.everything(&rich_months()),
         &before,
-        "after migrating to version 1",
+        "after migrating to version 2",
     );
 }
 
@@ -914,7 +916,7 @@ fn spec_15_9_migrate_neither_listens_nor_reads_mybudget_data() {
     let busy = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = busy.local_addr().unwrap().to_string();
     let missing = dir.scratch().join("never/made");
-    let args = [OsStr::new("migrate"), file.as_os_str(), OsStr::new("1")];
+    let args = [OsStr::new("migrate"), file.as_os_str(), OsStr::new("2")];
     let finished = Launch::new()
         .data(&missing)
         .addr(&addr)
@@ -955,8 +957,8 @@ fn spec_15_9_migrate_rejects_versions_it_does_not_have() {
     let was = read_bytes(&file);
     for version in [
         "0",
-        "2",
         "3",
+        "4",
         "-1",
         "abc",
         "1.0",
@@ -1055,7 +1057,7 @@ fn spec_15_9_migrate_rejects_files_whose_user_version_is_below_1() {
 #[test]
 fn spec_15_9_migrate_rejects_files_newer_than_it_knows() {
     let (dir, _s, _) = two_plans();
-    for (name, version) in [("Household.sqlite", 2), ("Garden.sqlite", 1000)] {
+    for (name, version) in [("Household.sqlite", 3), ("Garden.sqlite", 1000)] {
         let file = dir.file(name);
         set_user_version(&file, version);
         let was = read_bytes(&file);

@@ -192,9 +192,9 @@ fn spec_15_9_migrating_to_its_own_version_works_in_a_folder_it_cannot_write_in()
     }
     for (what, mode) in [("a writable file", 0o644), ("a read-only file", 0o444)] {
         chmod(&file, mode);
-        let finished = migrate(&file, "1");
+        let finished = migrate(&file, "2");
         finished.assert_succeeded(&format!(
-            "migrate {what} in a folder without write permission to its own version, 1"
+            "migrate {what} in a folder without write permission to its own version, 2"
         ));
         assert!(
             read_bytes(&file) == bytes,
@@ -202,10 +202,10 @@ fn spec_15_9_migrating_to_its_own_version_works_in_a_folder_it_cannot_write_in()
         );
         let finished = Launch::new()
             .current_dir(&locked)
-            .args(["migrate", "Household.sqlite", "1"])
+            .args(["migrate", "Household.sqlite", "2"])
             .run_unless_listening(EXIT_TIMEOUT);
         finished.assert_succeeded(&format!(
-            "migrate {what} to version 1, given by a relative path from its folder, which \
+            "migrate {what} to version 2, given by a relative path from its folder, which \
              has no write permission"
         ));
         assert!(
