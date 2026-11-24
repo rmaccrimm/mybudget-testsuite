@@ -123,9 +123,9 @@ fn spec_15_9_migrate_works_whatever_tmpdir_names() {
     for (what, tmpdir) in unusable_tmpdirs(&elsewhere) {
         let finished = Launch::new()
             .env("TMPDIR", &tmpdir)
-            .args(["migrate".as_ref(), file.as_os_str(), "2".as_ref()])
+            .args(["migrate".as_ref(), file.as_os_str(), LATEST.as_ref()])
             .run_unless_listening(Duration::from_secs(10));
-        finished.assert_succeeded(&format!("{what}: migrate to the file's own version, 2"));
+        finished.assert_succeeded(&format!("{what}: migrate to the file's own version"));
         assert!(
             read_bytes(&file) == bytes,
             "{what}: migrating to the file's own version changed it"

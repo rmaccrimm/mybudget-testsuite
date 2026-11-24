@@ -21,6 +21,9 @@ pub use persist::*;
 mod ofx;
 pub use ofx::*;
 
+mod targets;
+pub use targets::*;
+
 /// How long `Launch::start` waits for 1.3's line. The spec gives no limit, and the judge
 /// runs several tests at once, so this leaves room for a slow startup, such as one loading
 /// many plan files (section 15), on a busy machine.
@@ -32,6 +35,13 @@ pub const EXIT_ON_STDIN_EOF: &str = "MYBUDGET_EXIT_ON_STDIN_EOF";
 
 /// The environment variable of SPEC 15.1.
 pub const DATA_VAR: &str = "MYBUDGET_DATA";
+
+/// The environment variable of SPEC 18.1.
+pub const TODAY_VAR: &str = "MYBUDGET_TODAY";
+
+/// The `MYBUDGET_TODAY` every launch sets unless it says otherwise (`Launch::today`,
+/// `Launch::without_today`), so that no test depends on the date it runs.
+pub const DEFAULT_TODAY: &str = "2026-11-05";
 
 static SPAWN_LOCK: Mutex<()> = Mutex::new(());
 
@@ -51,10 +61,12 @@ enum StdinKind {
 }
 
 /// How to start a server: by default, `MYBUDGET_EXIT_ON_STDIN_EOF` and `MYBUDGET_DATA`
-/// unset, stdin `/dev/null`, no arguments and the test's working directory, as
-/// `Server::start` does.
+/// unset, `MYBUDGET_TODAY` set to `DEFAULT_TODAY`, stdin `/dev/null`, no arguments and the
+/// test's working directory, as `Server::start` does.
 pub struct Launch {
     exit_on_stdin_eof: Option<OsString>,
+    /// `MYBUDGET_TODAY`, or `None` to leave it unset.
+    today: Option<OsString>,
     env: Vec<(OsString, OsString)>,
     stdin: StdinKind,
     hold_output: bool,
@@ -67,6 +79,7 @@ impl Default for Launch {
     fn default() -> Launch {
         Launch {
             exit_on_stdin_eof: None,
+            today: Some(DEFAULT_TODAY.into()),
             env: Vec::new(),
             stdin: StdinKind::Null,
             hold_output: false,
@@ -81,6 +94,7 @@ impl Default for Launch {
 #[derive(Clone)]
 struct Recipe {
     exit_on_stdin_eof: Option<OsString>,
+    today: Option<OsString>,
     env: Vec<(OsString, OsString)>,
     addr: OsString,
     cwd: Option<PathBuf>,
@@ -91,6 +105,7 @@ impl Recipe {
     fn launch(self) -> Launch {
         Launch {
             exit_on_stdin_eof: self.exit_on_stdin_eof,
+            today: self.today,
             env: self.env,
             stdin: StdinKind::Null,
             hold_output: false,
@@ -169,8 +184,20 @@ impl Launch {
         self
     }
 
+    /// Sets `MYBUDGET_TODAY` (SPEC 18.1) to `value` instead of `DEFAULT_TODAY`.
+    pub fn today(mut self, value: impl AsRef<OsStr>) -> Launch {
+        self.today = Some(value.as_ref().to_owned());
+        self
+    }
+
+    /// Leaves `MYBUDGET_TODAY` unset, so the server uses the current date (SPEC 18.1).
+    pub fn without_today(mut self) -> Launch {
+        self.today = None;
+        self
+    }
+
     /// Sets another environment variable. `MYBUDGET_ADDR` and `MYBUDGET_EXIT_ON_STDIN_EOF`
-    /// are set as above, whatever this says.
+    /// are set as above, whatever this says; this overrides `today`.
     pub fn env(mut self, name: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Launch {
         self.env
             .push((name.as_ref().to_owned(), value.as_ref().to_owned()));
@@ -204,6 +231,7 @@ impl Launch {
     fn recipe(&self) -> Option<Recipe> {
         (matches!(self.stdin, StdinKind::Null) && !self.hold_output).then(|| Recipe {
             exit_on_stdin_eof: self.exit_on_stdin_eof.clone(),
+            today: self.today.clone(),
             env: self.env.clone(),
             addr: self.addr.clone(),
             cwd: self.cwd.clone(),
@@ -291,6 +319,11 @@ impl Launch {
         }
         // Only a test that asks for MYBUDGET_DATA gets it, whatever the suite's environment.
         cmd.env_remove(DATA_VAR);
+        // Every test fixes today (18.1) unless it asks for the current date.
+        match &self.today {
+            Some(today) => cmd.env(TODAY_VAR, today),
+            None => cmd.env_remove(TODAY_VAR),
+        };
         cmd.envs(self.env);
         cmd.env("MYBUDGET_ADDR", &self.addr)
             .stdout(Stdio::piped())
@@ -556,6 +589,18 @@ impl Server {
         let fresh = recipe.launch().start();
         self.process = fresh.process;
         self.base_url = fresh.base_url;
+    }
+
+    /// Like `restart`, but with `MYBUDGET_TODAY` set to `today` (SPEC 18.1), for this and
+    /// later restarts.
+    pub fn restart_on(&mut self, today: &str) {
+        let recipe = self
+            .recipe
+            .as_mut()
+            .expect("only a server started with stdin /dev/null can be restarted");
+        recipe.today = Some(today.into());
+        recipe.env.retain(|(name, _)| name != TODAY_VAR);
+        self.restart();
     }
 
     /// A handle that sends requests to this server from another thread, and reports a
@@ -1082,8 +1127,13 @@ pub fn assert_fields(obj: &Value, fields: &[&str], what: &str) {
     }
 }
 
-/// Every response field sections 4 to 10 name.
-const SPEC_FIELDS: [&str; 29] = [
+/// Every response field sections 4 to 10 name, and the fields section 18 adds to them.
+const SPEC_FIELDS: [&str; 34] = [
+    "target",
+    "by_date",
+    "start_month",
+    "due",
+    "underfunded",
     "account_id",
     "date",
     "amount",

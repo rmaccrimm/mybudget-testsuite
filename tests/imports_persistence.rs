@@ -66,7 +66,7 @@ fn spec_17_15_imports_survive_a_restart() {
     let before = import_state(&s, &e.plan);
     assert_eq!(
         user_version(dir.file("Household.sqlite")),
-        2,
+        LATEST_VERSION,
         "the plan file's version"
     );
     let example_dups = dup_pairs(&e.import_example(&s));
@@ -223,7 +223,11 @@ fn spec_17_15_migrating_to_version_1_drops_the_import_data() {
         );
     }
     // The server upgrades the file again when it starts (15.8).
-    assert_eq!(user_version(&file), 2, "the file's version after starting");
+    assert_eq!(
+        user_version(&file),
+        LATEST_VERSION,
+        "the file's version after starting"
+    );
     // A later import treats every bank transaction as new.
     let stmt = e.import_example(&s);
     assert!(
@@ -258,10 +262,10 @@ fn spec_17_15_migrating_down_and_back_up_keeps_everything_else() {
     for name in ["Rich.sqlite", "Household.sqlite"] {
         let file = dir.file(name);
         migrate(&file, "1").assert_succeeded(&format!("migrate {name} to 1"));
-        migrate(&file, "2").assert_succeeded(&format!("migrate {name} back to 2"));
-        assert_eq!(user_version(&file), 2, "{name}'s version");
+        migrate(&file, LATEST).assert_succeeded(&format!("migrate {name} back to {LATEST}"));
+        assert_eq!(user_version(&file), LATEST_VERSION, "{name}'s version");
         let dumped = dump(&file);
-        migrate(&file, "2").assert_succeeded(&format!("migrate {name} to its own version"));
+        migrate(&file, LATEST).assert_succeeded(&format!("migrate {name} to its own version"));
         assert_eq!(
             dump(&file),
             dumped,

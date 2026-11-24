@@ -14,6 +14,16 @@ use crate::{Acct, Finished, Launch, Server, Value, assert_status, id_of, json, s
 /// How long `migrate`, and a server that should refuse to start, get to exit.
 pub const EXIT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The latest schema version the spec defines (15.8): 3, which holds assignments and
+/// targets (18.8).
+pub const LATEST_VERSION: i64 = 3;
+
+/// `LATEST_VERSION` as `migrate` takes it.
+pub const LATEST: &str = "3";
+
+/// A schema version newer than any the spec defines.
+pub const NEWER_VERSION: i64 = LATEST_VERSION + 1;
+
 static SCRATCH_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 /// A fresh, empty directory under the test's `TMPDIR`, removed with everything in it when
@@ -125,6 +135,11 @@ impl DataDir {
     /// Starts a server on this directory.
     pub fn start(&self) -> Server {
         self.launch().start()
+    }
+
+    /// Starts a server on this directory with `MYBUDGET_TODAY` set to `today` (SPEC 18.1).
+    pub fn start_on(&self, today: &str) -> Server {
+        self.launch().today(today).start()
     }
 
     /// The names of everything in the directory, as the file system lists them, sorted.
@@ -460,8 +475,13 @@ pub fn is_lowercase_v4_uuid(id: &str) -> bool {
 // ---------------------------------------------------------------------------
 // Everything a server serves, to compare before and after a restart.
 
-/// Every field sections 4 to 13 and 16 name in a response.
-const KNOWN_FIELDS: [&str; 42] = [
+/// Every field sections 4 to 13, 16 and 18 name in a response (but not 17's `import`).
+const KNOWN_FIELDS: [&str; 47] = [
+    "target",
+    "by_date",
+    "start_month",
+    "due",
+    "underfunded",
     "uncategorized",
     "account_id",
     "date",
