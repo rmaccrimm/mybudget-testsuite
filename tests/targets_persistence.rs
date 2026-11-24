@@ -245,6 +245,44 @@ fn spec_18_8_upgrading_a_version_2_file_makes_one_assignment_per_month() {
 }
 
 #[test]
+fn spec_18_8_upgrading_a_version_1_file_at_startup_makes_one_assignment_per_month() {
+    let dir = DataDir::new();
+    let mut s = dir.start_on("2026-09-10");
+    let built = build(&mut s, &["Household"]);
+    let plan = &built[0].plan;
+    let totals = totals(&s, plan);
+    let before = without_targets(&s.everything(&months()));
+    s.kill();
+    let file = dir.file("Household.sqlite");
+    migrate(&file, "1").assert_succeeded("migrate the plan file to version 1");
+    assert_eq!(
+        user_version(&file),
+        1,
+        "the file's version after migrating to 1"
+    );
+    s.restart_on("2026-12-02");
+    assert_eq!(
+        user_version(&file),
+        LATEST_VERSION,
+        "the file's version after the server started on it"
+    );
+    // The plan holds no imported transactions, so version 1 loses only targets and history.
+    assert_same_data(
+        &without_targets(&s.everything(&months())),
+        &before,
+        "everything but targets after migrating to version 1",
+    );
+    assert_one_per_month(&s, plan, &totals, "after migrating to version 1");
+    assert_no_targets(&s, plan, "after migrating to version 1");
+    s.assign(plan, "2026-10", &built[0].dining, 4000);
+    assert_matches(
+        &Value::Array(s.assignments(plan, "2026-10", &built[0].dining)),
+        &json!([{"date": "2026-12-02", "amount": 4000}]),
+        "a new assignment in a month whose total was 0",
+    );
+}
+
+#[test]
 fn spec_18_8_migrating_down_and_back_up_gives_one_assignment_per_month() {
     let dir = DataDir::new();
     let mut s = dir.start_on("2026-09-10");
