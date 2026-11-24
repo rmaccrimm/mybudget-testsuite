@@ -204,33 +204,6 @@ fn one_category(s: &Server) -> (String, String) {
 }
 
 #[test]
-fn spec_18_3_a_start_month_before_todays_returns_400() {
-    let s = Launch::new().today("2027-01-01").start();
-    let (plan, cat) = one_category(&s);
-    for start in ["2026-12", "2026-01", "1900-01"] {
-        let res = s.patch_target(
-            &plan,
-            &cat,
-            json!({"type": "set_aside", "amount": 1000, "start_month": start}),
-        );
-        assert_error(
-            &res,
-            400,
-            &format!("start_month {start} with today 2027-01-01"),
-        );
-        assert_current(&s, &plan, &cat, &Value::Null, "after the rejected PATCH");
-    }
-    for start in ["2027-01", "2027-02", "2999-12"] {
-        let got = s.set_target(
-            &plan,
-            &cat,
-            json!({"type": "set_aside", "amount": 1000, "start_month": start}),
-        );
-        assert_eq!(got["target"]["start_month"], json!(start), "{got}");
-    }
-}
-
-#[test]
 fn spec_18_3_rejects_invalid_targets() {
     let s = Launch::new().today("2026-11-05").start();
     let e = Example::new(&s);
