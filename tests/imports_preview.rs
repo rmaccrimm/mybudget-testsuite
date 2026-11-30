@@ -53,11 +53,11 @@ fn spec_17_6_example() {
        "account_id": null, "swap_payee_memo": false, "invert_amounts": false,
        "transactions": [
         {"import_id": "202610050001", "type": "DEBIT", "date": "2026-10-05", "amount": -120000,
-         "name": "CORNER SHOP #42", "memo": "POS PURCHASE"},
+         "name": "CORNER SHOP #42", "memo": "POS PURCHASE", "outcome": null},
         {"import_id": "202610150001", "type": "CREDIT", "date": "2026-10-15", "amount": 1800000,
-         "name": "ACME PAYROLL", "memo": null},
+         "name": "ACME PAYROLL", "memo": null, "outcome": null},
         {"import_id": "202610200001", "type": "DEBIT", "date": "2026-10-20", "amount": -64990,
-         "name": "CITY POWER & LIGHT", "memo": null}]}]});
+         "name": "CITY POWER & LIGHT", "memo": null, "outcome": null}]}]});
     assert_matches(&body, &want, "17.6's example");
     assert!(
         s.preview(&plan, &example_file()).is_json_content_type(),

@@ -14,12 +14,12 @@ use crate::{Acct, Finished, Launch, Server, Value, assert_status, id_of, json, s
 /// How long `migrate`, and a server that should refuse to start, get to exit.
 pub const EXIT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The latest schema version the spec defines (15.8): 3, which holds assignments and
-/// targets (18.8).
-pub const LATEST_VERSION: i64 = 3;
+/// The latest schema version the spec defines (15.8): 4, which holds pending imports and
+/// file fingerprints (19.6).
+pub const LATEST_VERSION: i64 = 4;
 
 /// `LATEST_VERSION` as `migrate` takes it.
-pub const LATEST: &str = "3";
+pub const LATEST: &str = "4";
 
 /// A schema version newer than any the spec defines.
 pub const NEWER_VERSION: i64 = LATEST_VERSION + 1;

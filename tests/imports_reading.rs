@@ -212,15 +212,11 @@ fn spec_17_1_the_preview_changes_nothing() {
 }
 
 #[test]
-fn spec_17_1_file_is_required_and_must_be_a_string() {
+fn spec_17_1_file_must_be_a_string() {
     let c = Ctx::new();
     let previews = format!("/plans/{}/imports/preview", c.plan);
     let imports = format!("/plans/{}/imports", c.plan);
     let entry = json!([{ "account_id": c.checking }]);
-    let res = c.s.post(&previews, &json!({}));
-    assert_error(&res, 400, "preview without file");
-    let res = c.s.post(&imports, &json!({ "statements": entry }));
-    assert_error(&res, 400, "import without file");
     for bad in [
         json!(null),
         json!(5),
