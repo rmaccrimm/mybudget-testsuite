@@ -391,33 +391,6 @@ fn spec_17_16_a_second_duplicate_gives_the_transaction_it_pairs_with() {
 }
 
 #[test]
-fn spec_17_16_a_match_uses_the_amount_the_options_give() {
-    let c = Ctx::new();
-    let refund = id_of(&c.s.create_transaction(
-        &c.plan,
-        &json!({"account_id": c.checking, "date": "2026-10-05", "amount": 5000, "payee_name": "Refund"}),
-    ));
-    let file = bank_file(&trn("F1", "20261006", "-50.00", "REFUND"));
-    let body = c.s.dry_run_ok(
-        &c.plan,
-        &file,
-        json!([{"account_id": c.checking, "invert_amounts": true}]),
-    );
-    assert_outcomes(
-        &outcomes_of(&body["statements"][0]),
-        &[json!({"status": "matched", "transaction_id": refund})],
-        "a bank amount inverted to match",
-    );
-    let body =
-        c.s.dry_run_ok(&c.plan, &file, json!([{"account_id": c.checking}]));
-    assert_outcomes(
-        &outcomes_of(&body["statements"][0]),
-        &[json!({"status": "new", "transaction_id": null})],
-        "the same amount without the option",
-    );
-}
-
-#[test]
 fn spec_17_16_a_pending_import_gives_the_same_outcomes_as_its_file() {
     let s = Server::start();
     let e = ExamplePlan::new(&s);

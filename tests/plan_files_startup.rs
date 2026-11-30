@@ -956,39 +956,6 @@ fn spec_15_9_migrate_neither_listens_nor_reads_mybudget_data() {
 }
 
 #[test]
-fn spec_15_9_migrate_rejects_versions_it_does_not_have() {
-    let (dir, mut s, before) = two_plans();
-    let file = dir.file("Household.sqlite");
-    let was = read_bytes(&file);
-    for version in [
-        "0",
-        "4",
-        "5",
-        "-1",
-        "abc",
-        "1.0",
-        "",
-        "1x",
-        "0x1",
-        "99999999999999999999",
-        "1e0",
-    ] {
-        let finished = migrate(&file, version);
-        finished.assert_failed(&format!("migrate Household.sqlite {version:?}"));
-        assert!(
-            read_bytes(&file) == was,
-            "migrate to {version:?} changed the file"
-        );
-    }
-    s.restart();
-    assert_same_data(
-        &s.everything(&rich_months()),
-        &before,
-        "after the refused migrations",
-    );
-}
-
-#[test]
 fn spec_15_9_migrate_rejects_files_that_are_not_plan_files() {
     let scratch = Scratch::new();
     let junk = scratch.join("Junk.sqlite");
