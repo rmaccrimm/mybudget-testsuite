@@ -588,3 +588,84 @@ fn spec_3_4_a_pending_import_body_must_be_a_json_object() {
     }
     assert!(c.s.pending_list(&c.plan).is_empty());
 }
+
+#[test]
+fn spec_19_1_a_null_file_or_file_name_returns_400_and_adds_nothing() {
+    let c = Ctx::new();
+    let path = format!("/plans/{}/pending-imports", c.plan);
+    let file = base64(&example_file());
+    for (what, body) in [
+        (
+            "a null file",
+            json!({"file": null, "file_name": "x.ofx", "account_id": c.checking}),
+        ),
+        (
+            "a null file_name",
+            json!({"file": file, "file_name": null, "account_id": c.checking}),
+        ),
+    ] {
+        assert_error(&c.s.post(&path, &body), 400, what);
+    }
+    assert!(
+        c.s.pending_list(&c.plan).is_empty(),
+        "a refused pending import was listed"
+    );
+    // No fingerprint was left behind (19.4): the example is still accepted.
+    c.add(&example_file(), "October.ofx");
+}
+
+#[test]
+fn spec_3_4_a_missing_account_returns_400_before_the_409_for_a_repeated_file() {
+    let c = Ctx::new();
+    c.add(&example_file(), "October.ofx");
+    let res = c.s.pending_attempt(
+        &c.plan,
+        &example_file(),
+        "October (1).ofx",
+        json!(MISSING),
+    );
+    assert_error(
+        &res,
+        400,
+        "a file the plan has had, for an account the plan doesn't have",
+    );
+    assert_eq!(
+        c.s.pending_list(&c.plan).len(),
+        1,
+        "the list after the refusal"
+    );
+}
+
+#[test]
+fn spec_3_5_pending_import_ids_are_lowercase_v4_uuids_never_reused() {
+    let c = Ctx::new();
+    let first = id_of(&c.add(&numbered_file(1), "a.ofx"));
+    assert!(
+        is_lowercase_v4_uuid(&first),
+        "{first:?} isn't a lowercase version 4 UUID"
+    );
+    assert_status(
+        &c.s.dismiss_pending(&c.plan, &first),
+        204,
+        "the dismissal",
+    );
+    let second = id_of(&c.add(&numbered_file(2), "b.ofx"));
+    assert!(
+        is_lowercase_v4_uuid(&second),
+        "{second:?} isn't a lowercase version 4 UUID"
+    );
+    assert_status(
+        &c.s.import_pending(&c.plan, &second, json!([{"account_id": c.checking}])),
+        200,
+        "the import of the second pending import",
+    );
+    let third = id_of(&c.add(&numbered_file(3), "c.ofx"));
+    assert!(
+        is_lowercase_v4_uuid(&third),
+        "{third:?} isn't a lowercase version 4 UUID"
+    );
+    assert!(
+        first != second && second != third && first != third,
+        "ids reused: {first}, {second}, {third}"
+    );
+}

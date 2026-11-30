@@ -391,6 +391,73 @@ fn spec_17_16_a_second_duplicate_gives_the_transaction_it_pairs_with() {
 }
 
 #[test]
+fn spec_17_16_a_match_uses_the_amount_the_options_give() {
+    let c = Ctx::new();
+    let refund = id_of(&c.s.create_transaction(
+        &c.plan,
+        &json!({"account_id": c.checking, "date": "2026-10-05", "amount": 50000, "payee_name": "Refund"}),
+    ));
+    // A bank that writes the refund as a debit: its -50.00, inverted, is the hand-entered +50.00.
+    let file = bank_file(&trn("F1", "20261006", "-50.00", "REFUND"));
+    let body = c.s.dry_run_ok(
+        &c.plan,
+        &file,
+        json!([{"account_id": c.checking, "invert_amounts": true}]),
+    );
+    assert_outcomes(
+        &outcomes_of(&body["statements"][0]),
+        &[json!({"status": "matched", "transaction_id": refund})],
+        "a bank amount inverted to match",
+    );
+    let body =
+        c.s.dry_run_ok(&c.plan, &file, json!([{"account_id": c.checking}]));
+    assert_outcomes(
+        &outcomes_of(&body["statements"][0]),
+        &[json!({"status": "new", "transaction_id": null})],
+        "the same amount without the option",
+    );
+}
+
+#[test]
+fn spec_17_16_a_closed_account_gets_outcomes_as_its_import_would() {
+    let c = Ctx::new();
+    c.s.patch_ok(
+        &format!("/plans/{}/accounts/{}", c.plan, c.checking),
+        &json!({"closed": true}),
+    );
+    let file = bank_file(
+        &(trn("K1", "20261006", "-12.00", "CAFE") + &trn("K2", "20261008", "3.00", "REFUND")),
+    );
+    let statements = json!([{"account_id": c.checking}]);
+    let dry = c.s.dry_run_ok(&c.plan, &file, statements.clone());
+    assert_outcomes(
+        &outcomes_of(&dry["statements"][0]),
+        &[
+            json!({"status": "new", "transaction_id": null}),
+            json!({"status": "new", "transaction_id": null}),
+        ],
+        "a closed account, before the import",
+    );
+    let res = c.s.import(&c.plan, &file, statements.clone());
+    assert_status(&res, 200, "the import into the closed account");
+    assert_agrees(&dry, &res.json(), "a closed account");
+    let created: Vec<Value> = listed_in(&res.json()["statements"][0], "imported")
+        .iter()
+        .map(|t| t["id"].clone())
+        .collect();
+    assert_eq!(created.len(), 2, "test premise: {}", res.text());
+    let again = c.s.dry_run_ok(&c.plan, &file, statements);
+    assert_outcomes(
+        &outcomes_of(&again["statements"][0]),
+        &[
+            json!({"status": "duplicate", "transaction_id": created[0]}),
+            json!({"status": "duplicate", "transaction_id": created[1]}),
+        ],
+        "a closed account, after the import",
+    );
+}
+
+#[test]
 fn spec_17_16_a_pending_import_gives_the_same_outcomes_as_its_file() {
     let s = Server::start();
     let e = ExamplePlan::new(&s);

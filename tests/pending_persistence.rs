@@ -173,3 +173,42 @@ fn spec_19_6_a_version_3_file_starts_at_version_4_with_no_pending_imports() {
     );
     assert!(s.pending_list(&e.plan).is_empty());
 }
+
+#[test]
+fn spec_19_1_received_is_kept_across_a_restart_on_a_later_day() {
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    let e = ExamplePlan::new(&s);
+    let first = id_of(&s.add_pending(&e.plan, &numbered_file(1), "a.ofx", json!(e.checking)));
+    s.restart_on("2026-11-20");
+    let listed = s.pending_list(&e.plan);
+    assert_eq!(
+        listed[0]["received"], "2026-11-05",
+        "the date it was added, after a restart on a later day: {listed:?}"
+    );
+    let second = s.add_pending(&e.plan, &numbered_file(2), "b.ofx", json!(e.checking));
+    assert_eq!(second["received"], "2026-11-20", "{second}");
+    assert_eq!(
+        s.pending_get(&e.plan, &first).json()["received"],
+        "2026-11-05",
+        "the first one's date, from its own request"
+    );
+}
+
+#[test]
+fn spec_19_2_the_list_is_in_the_order_added_whatever_the_received_dates() {
+    let dir = DataDir::new();
+    let mut s = dir.start();
+    let e = ExamplePlan::new(&s);
+    let a = id_of(&s.add_pending(&e.plan, &numbered_file(1), "a.ofx", json!(e.checking)));
+    // A restart on an earlier day, so the second import has an earlier received date.
+    s.restart_on("2026-10-20");
+    let b = id_of(&s.add_pending(&e.plan, &numbered_file(2), "b.ofx", json!(e.checking)));
+    s.restart_on("2026-12-01");
+    let c = id_of(&s.add_pending(&e.plan, &numbered_file(3), "c.ofx", json!(e.checking)));
+    assert_eq!(
+        ids_of(&s.pending_list(&e.plan)),
+        vec![a, b, c],
+        "the list after restarts on other days"
+    );
+}

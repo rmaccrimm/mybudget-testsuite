@@ -147,6 +147,31 @@ fn spec_19_4_an_imported_pending_import_keeps_its_fingerprint() {
 }
 
 #[test]
+fn spec_19_4_fingerprints_outlive_the_transactions_and_accounts_they_came_with() {
+    let c = Ctx::new();
+    c.s.import_into(&c.plan, &example_file(), &c.checking);
+    for t in c.s.transactions(&c.plan) {
+        assert_status(
+            &c.s.delete_transaction(&c.plan, &id_of(&t)),
+            204,
+            "DELETE of an imported transaction",
+        );
+    }
+    assert_status(
+        &c.s.delete(&format!("/plans/{}/accounts/{}", c.plan, c.checking)),
+        204,
+        "DELETE of the account",
+    );
+    // The account is gone, so the file comes with none: 3.4 would refuse a deleted account
+    // before 19.1 checks the fingerprint.
+    assert_error(
+        &c.s.pending_attempt(&c.plan, &example_file(), "October (1).ofx", Value::Null),
+        409,
+        "the example after its account is gone",
+    );
+}
+
+#[test]
 fn spec_19_4_a_direct_import_is_never_refused_for_its_fingerprint() {
     let c = Ctx::new();
     let id = id_of(&c.add_example_pending());

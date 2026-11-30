@@ -179,3 +179,144 @@ fn spec_17_7_the_statement_options_apply_to_a_pending_import() {
     );
     assert_eq!(txn["memo"], "REF 123", "{txn}");
 }
+
+#[test]
+fn spec_17_1_a_null_file_or_pending_import_id_is_present_and_refused() {
+    let c = Ctx::new();
+    let entry = json!([{ "account_id": c.checking }]);
+    let file = base64(&example_file());
+    let cases = [
+        ("a preview with file null", c.previews(), json!({"file": null})),
+        (
+            "a preview with pending_import_id null",
+            c.previews(),
+            json!({"pending_import_id": null}),
+        ),
+        (
+            "a preview with a null pending_import_id beside file",
+            c.previews(),
+            json!({"file": file, "pending_import_id": null}),
+        ),
+        (
+            "an import with file null",
+            c.imports(),
+            json!({"file": null, "statements": entry.clone()}),
+        ),
+        (
+            "an import with pending_import_id null",
+            c.imports(),
+            json!({"pending_import_id": null, "statements": entry.clone()}),
+        ),
+        (
+            "an import with file null beside pending_import_id",
+            c.imports(),
+            json!({"file": null, "pending_import_id": c.pending, "statements": entry.clone()}),
+        ),
+    ];
+    for (what, path, body) in cases {
+        assert_error(&c.s.post(&path, &body), 400, what);
+    }
+    assert!(
+        c.s.transactions(&c.plan).is_empty(),
+        "a refused import created transactions"
+    );
+    assert_eq!(
+        ids_of(&c.s.pending_list(&c.plan)),
+        vec![c.pending.clone()],
+        "the pending import after the refused requests"
+    );
+}
+
+#[test]
+fn spec_17_1_file_and_pending_import_id_must_be_of_the_right_type() {
+    let c = Ctx::new();
+    let entry = json!([{ "account_id": c.checking }]);
+    for (what, body) in [
+        (
+            "a file that is a number",
+            json!({"file": 5, "statements": entry.clone()}),
+        ),
+        (
+            "a file that is an array",
+            json!({"file": [base64(&example_file())], "statements": entry.clone()}),
+        ),
+        (
+            "a pending_import_id that is a number",
+            json!({"pending_import_id": 5, "statements": entry.clone()}),
+        ),
+        (
+            "a pending_import_id that is an object",
+            json!({"pending_import_id": {"id": c.pending}, "statements": entry.clone()}),
+        ),
+    ] {
+        assert_error(
+            &c.s.post(&c.imports(), &body),
+            400,
+            &format!("an import with {what}"),
+        );
+        assert_error(
+            &c.s.post(&c.previews(), &body),
+            400,
+            &format!("a preview with {what}"),
+        );
+    }
+    assert!(
+        c.s.transactions(&c.plan).is_empty(),
+        "a refused import created transactions"
+    );
+    assert_eq!(
+        ids_of(&c.s.pending_list(&c.plan)),
+        vec![c.pending.clone()],
+        "the pending import after the refused requests"
+    );
+}
+
+#[test]
+fn spec_17_1_a_pending_import_id_that_is_no_longer_pending_returns_400() {
+    let c = Ctx::new();
+    let entry = json!([{ "account_id": c.checking }]);
+    // Dismissed (19.3): it is no longer one of the plan's pending imports.
+    let dismissed = id_of(&c.s.add_pending(
+        &c.plan,
+        &numbered_file(3),
+        "gone.ofx",
+        json!(c.checking),
+    ));
+    assert_status(
+        &c.s.dismiss_pending(&c.plan, &dismissed),
+        204,
+        "the dismissal",
+    );
+    assert_error(
+        &c.s.preview_pending(&c.plan, &dismissed),
+        400,
+        "a preview of a dismissed pending import",
+    );
+    assert_error(
+        &c.s.import_pending(&c.plan, &dismissed, entry.clone()),
+        400,
+        "an import of a dismissed pending import",
+    );
+    // Imported (19.3): the import deleted it.
+    assert_status(
+        &c.s.import_pending(&c.plan, &c.pending, entry.clone()),
+        200,
+        "the import of the example",
+    );
+    let before = c.s.transactions(&c.plan).len();
+    assert_error(
+        &c.s.preview_pending(&c.plan, &c.pending),
+        400,
+        "a preview of an imported pending import",
+    );
+    assert_error(
+        &c.s.import_pending(&c.plan, &c.pending, entry),
+        400,
+        "an import of an imported pending import",
+    );
+    assert_eq!(
+        c.s.transactions(&c.plan).len(),
+        before,
+        "a refused import created transactions"
+    );
+}
