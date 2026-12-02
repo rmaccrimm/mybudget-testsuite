@@ -554,6 +554,8 @@ fn spec_16_2_uncategorized_credit_refunds_fund_spending_like_any_category() {
     let server = Server::start();
     let b = CreditBudget::new(&server);
     let p = &b.plan;
+    // Credit Line owes 15.00 from the start, so its refund below is a credit refund (section 20).
+    b.txn(&server, &b.line, "2026-10-01", -15000, RTA);
     bare(&server, p, &b.line, "2026-10-03", 15000);
     bare(&server, p, &b.visa, "2026-10-05", -40000);
     // Funds are Credit Line's 15.00 refund, which all goes to Visa's spending.

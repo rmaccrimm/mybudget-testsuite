@@ -1,7 +1,9 @@
-//! SPEC sections 11 and 12 on generated plans with credit accounts, checked against a model
-//! of both: user categories' entries (12.3, with 12.2's funding), payment categories'
-//! entries (12.4) and the months' totals (12.5, with 11.6 and 11.7). Some lines are
-//! uncategorized, and count as Uncategorized's (16.2).
+//! SPEC sections 11, 12 and 20 on generated plans with credit accounts, checked against a
+//! model of them: user categories' entries (12.3, with 12.2's funding), payment categories'
+//! entries (12.4), and the months' totals (12.5, with 11.6 and 11.7). Some lines are
+//! uncategorized, and count as Uncategorized's (16.2). The model cuts each credit account's
+//! lines where its balance crosses 0 (20.1), and counts the part above 0 as cash (20.2 to
+//! 20.4). The model also checks that the books balance at every month's end.
 
 use std::collections::BTreeMap;
 
@@ -41,12 +43,27 @@ fn month_name(i: usize) -> String {
     format!("{:04}-{:02}", n / 12, n % 12 + 1)
 }
 
-/// The account a line is in.
+/// What a credit transaction is, for the model.
 #[derive(Clone, Copy)]
-enum Place {
+enum CardKind {
+    /// A line (11.1): categorized to a user category (index into `categories` minus the
+    /// cards), to Ready to Assign (`None`), or uncategorized (the index past the last user
+    /// category, 16.2).
+    Line(Option<usize>),
+    /// Half of a transfer with a cash account (12.5, 20.3).
     Cash,
-    /// A credit account, by its index in creation order.
-    Card(usize),
+    /// Half of a transfer with another card, at the index of the other half (20.4).
+    Pair(usize),
+}
+
+/// One transaction on a credit account, keyed for 8.5's order: month, day, then creation,
+/// then the index of a split's subtransaction.
+#[derive(Clone, Copy)]
+struct CardTxn {
+    card: usize,
+    key: (usize, u32, usize, usize),
+    amount: i64,
+    kind: CardKind,
 }
 
 /// What the plan holds.
@@ -56,13 +73,13 @@ struct Generated {
     /// cards' order, then the user categories.
     categories: Vec<String>,
     cards: usize,
-    /// Lines: (month, account, user category index or `None` for Ready to Assign, amount).
-    /// The index one past the last user category is Uncategorized (16.2).
-    lines: Vec<(usize, Place, Option<usize>, i64)>,
-    /// Payments (12.5): (month, card, amount).
-    payments: Vec<(usize, usize, i64)>,
-    /// Cash advances (12.5): (month, size).
-    advances: Vec<(usize, i64)>,
+    /// Lines in cash accounts: (month, user category index, Ready to Assign if `None`, or
+    /// Uncategorized if the index is past the last user category, amount).
+    lines: Vec<(usize, Option<usize>, i64)>,
+    /// Every amount in a cash account, by month, whether or not it's a line.
+    cash_amounts: Vec<(usize, i64)>,
+    /// Every transaction on a credit account.
+    card_txns: Vec<CardTxn>,
     /// Assigned amounts by (month, index into `categories`).
     assigned: BTreeMap<(usize, usize), i64>,
 }
@@ -97,8 +114,8 @@ fn generate(server: &Server, seed: u64) -> Generated {
     categories.extend(users.iter().cloned());
 
     let mut lines = Vec::new();
-    let mut payments = Vec::new();
-    let mut advances = Vec::new();
+    let mut cash_amounts = Vec::new();
+    let mut card_txns: Vec<CardTxn> = Vec::new();
     // Uncategorized's index (16.2): a line with it has a null `category_id`.
     const UNCAT: usize = 3;
     let cat_id = |c: Option<usize>| match c {
@@ -134,10 +151,10 @@ fn generate(server: &Server, seed: u64) -> Generated {
     let post = |body: Value| {
         server.create_transaction(&plan, &body);
     };
-
-    for _ in 0..50 {
+    for seq in 0..50usize {
         let month = rng.range(2, 9) as usize;
-        let date = format!("{}-{:02}", month_name(month), rng.range(1, 28));
+        let day = rng.range(1, 28) as u32;
+        let date = format!("{}-{:02}", month_name(month), day);
         match rng.below(20) {
             0..=3 => {
                 let a = rng.below(3) as usize;
@@ -145,7 +162,8 @@ fn generate(server: &Server, seed: u64) -> Generated {
                 post(
                     json!({"account_id": cash[a].id, "date": date, "amount": amount, "category_id": cat_id(c)}),
                 );
-                lines.push((month, Place::Cash, c, amount));
+                lines.push((month, c, amount));
+                cash_amounts.push((month, amount));
             }
             4..=8 | 19 => {
                 let k = rng.below(3) as usize;
@@ -153,7 +171,12 @@ fn generate(server: &Server, seed: u64) -> Generated {
                 post(
                     json!({"account_id": cards[k].id, "date": date, "amount": amount, "category_id": cat_id(c)}),
                 );
-                lines.push((month, Place::Card(k), c, amount));
+                card_txns.push(CardTxn {
+                    card: k,
+                    key: (month, day, seq, 0),
+                    amount,
+                    kind: CardKind::Line(c),
+                });
             }
             9 => {
                 let a = rng.below(3) as usize;
@@ -163,7 +186,8 @@ fn generate(server: &Server, seed: u64) -> Generated {
                     let (c, amount) = pick_cash(&mut rng, false);
                     subs.push(json!({"amount": amount, "category_id": cat_id(c)}));
                     total += amount;
-                    lines.push((month, Place::Cash, c, amount));
+                    lines.push((month, c, amount));
+                    cash_amounts.push((month, amount));
                 }
                 post(
                     json!({"account_id": cash[a].id, "date": date, "amount": total, "subtransactions": subs}),
@@ -173,11 +197,17 @@ fn generate(server: &Server, seed: u64) -> Generated {
                 let k = rng.below(3) as usize;
                 let mut subs = Vec::new();
                 let mut total = 0;
-                for _ in 0..rng.range(2, 4) {
+                let n = rng.range(2, 4) as usize;
+                for sub in 0..n {
                     let (c, amount) = pick_card(&mut rng, false);
                     subs.push(json!({"amount": amount, "category_id": cat_id(c)}));
                     total += amount;
-                    lines.push((month, Place::Card(k), c, amount));
+                    card_txns.push(CardTxn {
+                        card: k,
+                        key: (month, day, seq, sub),
+                        amount,
+                        kind: CardKind::Line(c),
+                    });
                 }
                 post(
                     json!({"account_id": cards[k].id, "date": date, "amount": total, "subtransactions": subs}),
@@ -205,7 +235,8 @@ fn generate(server: &Server, seed: u64) -> Generated {
                                 "payee_id": tracking[t].payee, "category_id": cat_id(c)}),
                     );
                 }
-                lines.push((month, Place::Cash, c, amount));
+                lines.push((month, c, amount));
+                cash_amounts.push((month, amount));
             }
             13 => {
                 // Between a tracking account and a card: the card's half is a line.
@@ -222,10 +253,16 @@ fn generate(server: &Server, seed: u64) -> Generated {
                                 "payee_id": tracking[t].payee, "category_id": cat_id(c)}),
                     );
                 }
-                lines.push((month, Place::Card(k), c, amount));
+                card_txns.push(CardTxn {
+                    card: k,
+                    key: (month, day, seq, 0),
+                    amount,
+                    kind: CardKind::Line(c),
+                });
             }
             14..=16 => {
-                // Between a cash account and a card: a payment or a cash advance.
+                // Between a cash account and a card: a payment or a cash advance (or, with the
+                // card in credit, part of one: section 20).
                 let (a, k) = (rng.below(3) as usize, rng.below(3) as usize);
                 let card_half = if rng.below(3) == 0 {
                     -rng.range(10000, 150000)
@@ -236,25 +273,42 @@ fn generate(server: &Server, seed: u64) -> Generated {
                     post(
                         json!({"account_id": cards[k].id, "date": date, "amount": card_half, "payee_id": cash[a].payee}),
                     );
+                    cash_amounts.push((month, -card_half));
                 } else {
                     post(
                         json!({"account_id": cash[a].id, "date": date, "amount": -card_half, "payee_id": cards[k].payee}),
                     );
+                    cash_amounts.push((month, -card_half));
                 }
-                if card_half > 0 {
-                    payments.push((month, k, card_half));
-                } else {
-                    advances.push((month, -card_half));
-                }
+                card_txns.push(CardTxn {
+                    card: k,
+                    key: (month, day, seq, 0),
+                    amount: card_half,
+                    kind: CardKind::Cash,
+                });
             }
             17 => {
-                // Between two cards: nothing.
+                // Between two cards: both halves, each in its own card's order (20.4).
                 let k = rng.below(3) as usize;
                 let to = (k + 1 + rng.below(2) as usize) % 3;
+                let amount = rng.range(-200000, 200000);
+                let first = card_txns.len();
                 post(
-                    json!({"account_id": cards[k].id, "date": date, "amount": rng.range(-200000, 200000),
+                    json!({"account_id": cards[k].id, "date": date, "amount": amount,
                             "payee_id": cards[to].payee}),
                 );
+                card_txns.push(CardTxn {
+                    card: k,
+                    key: (month, day, seq, 0),
+                    amount,
+                    kind: CardKind::Pair(first + 1),
+                });
+                card_txns.push(CardTxn {
+                    card: to,
+                    key: (month, day, seq, 0),
+                    amount: -amount,
+                    kind: CardKind::Pair(first),
+                });
             }
             _ => {
                 // Between two cash accounts: nothing.
@@ -280,13 +334,33 @@ fn generate(server: &Server, seed: u64) -> Generated {
         categories,
         cards: cards.len(),
         lines,
-        payments,
-        advances,
+        cash_amounts,
+        card_txns,
         assigned,
     }
 }
 
-/// The months sections 11 and 12 give for the generated plan, months 0 to 13. Nothing
+/// 20.1: each credit transaction's cash part and credit part, from each card's running
+/// balance, cut where it crosses 0 and taken in 8.5's order.
+fn cut(g: &Generated) -> Vec<(i64, i64)> {
+    let mut parts = vec![(0, 0); g.card_txns.len()];
+    for k in 0..g.cards {
+        let mut order: Vec<usize> = (0..g.card_txns.len())
+            .filter(|&i| g.card_txns[i].card == k)
+            .collect();
+        order.sort_by_key(|&i| g.card_txns[i].key);
+        let mut balance = 0;
+        for i in order {
+            let before = balance;
+            balance += g.card_txns[i].amount;
+            let cash = balance.max(0) - before.max(0);
+            parts[i] = (cash, g.card_txns[i].amount - cash);
+        }
+    }
+    parts
+}
+
+/// The months sections 11, 12 and 20 give for the generated plan, months 0 to 13. Nothing
 /// happens before month 0 or after month 9, so the model needn't look further.
 fn model(g: &Generated) -> Vec<Value> {
     let n = CHECKED_MONTHS;
@@ -297,23 +371,44 @@ fn model(g: &Generated) -> Vec<Value> {
     let users = total - cards + 1;
     let mut income = vec![0i64; n];
     let mut cash_lines = vec![vec![0i64; users]; n];
-    // card_lines[m][k][c]: the sum of month m's lines in card k with user category c.
+    // card_lines[m][k][c]: the sum of month m's credit parts in card k with user category c.
     let mut card_lines = vec![vec![vec![0i64; users]; cards]; n];
-    for &(m, place, c, amount) in &g.lines {
-        match (place, c) {
-            (Place::Cash, None) => income[m] += amount,
-            (Place::Cash, Some(c)) => cash_lines[m][c] += amount,
-            (Place::Card(_), None) => {}
-            (Place::Card(k), Some(c)) => card_lines[m][k][c] += amount,
+    let mut payments = vec![vec![0i64; cards]; n];
+    let mut advances = vec![0i64; n];
+    for &(m, c, amount) in &g.lines {
+        match c {
+            None => income[m] += amount,
+            Some(c) => cash_lines[m][c] += amount,
         }
     }
-    let mut payments = vec![vec![0i64; cards]; n];
-    for &(m, k, amount) in &g.payments {
-        payments[m][k] += amount;
-    }
-    let mut advances = vec![0i64; n];
-    for &(m, size) in &g.advances {
-        advances[m] += size;
+    let parts = cut(g);
+    for (t, &(cash, credit)) in g.card_txns.iter().zip(&parts) {
+        let m = t.key.0;
+        match t.kind {
+            CardKind::Line(None) => income[m] += cash,
+            CardKind::Line(Some(c)) => {
+                cash_lines[m][c] += cash;
+                card_lines[m][t.card][c] += credit;
+            }
+            CardKind::Cash => {
+                if credit > 0 {
+                    payments[m][t.card] += credit;
+                } else {
+                    advances[m] -= credit;
+                }
+            }
+            // Counted once, from the half that is positive (20.4).
+            CardKind::Pair(other) => {
+                if t.amount > 0 {
+                    let net = cash + parts[other].0;
+                    if net > 0 {
+                        advances[m] += net;
+                    } else {
+                        payments[m][t.card] -= net;
+                    }
+                }
+            }
+        }
     }
     let assigned = |m: usize, i: usize| g.assigned.get(&(m, i)).copied().unwrap_or(0);
 
@@ -321,6 +416,7 @@ fn model(g: &Generated) -> Vec<Value> {
     let mut entries = vec![Vec::new(); n];
     let mut uncategorized = Vec::new();
     let mut cash_overspending = vec![0i64; n];
+    let mut credit_overspending = vec![0i64; n];
     let mut activity_total = vec![0i64; n];
     for m in 0..n {
         let carry: Vec<i64> = (0..=total)
@@ -354,6 +450,7 @@ fn model(g: &Generated) -> Vec<Value> {
             let cash = (-avail).max(0) - credit;
             available[m][i] = avail;
             cash_overspending[m] += cash;
+            credit_overspending[m] += credit;
             activity_total[m] += activity;
             let mut entry = credit_entry(
                 g.categories.get(i).map_or("", String::as_str),
@@ -394,10 +491,29 @@ fn model(g: &Generated) -> Vec<Value> {
     let net: Vec<i64> = (0..n)
         .map(|m| income[m] + advances[m] - assigned_total[m])
         .collect();
+    // The books balance (20.5's check): cash accounts plus the cards' positive balances equal
+    // Ready to Assign + assigned_in_future + every category's available + credit overspending.
+    let mut cash_balance = vec![0i64; n];
+    for &(m, amount) in &g.cash_amounts {
+        cash_balance[m] += amount;
+    }
+    let mut card_balance = vec![vec![0i64; n]; cards];
+    for t in &g.card_txns {
+        card_balance[t.card][t.key.0] += t.amount;
+    }
     let mut months = Vec::new();
     let mut left_over = 0;
+    let (mut cash_so_far, mut card_so_far) = (0i64, vec![0i64; cards]);
     for m in 0..n {
-        let cos_last = if m == 0 { 0 } else { cash_overspending[m - 1] };
+        cash_so_far += cash_balance[m];
+        for k in 0..cards {
+            card_so_far[k] += card_balance[k][m];
+        }
+        let cos_last = if m == 0 {
+            0
+        } else {
+            cash_overspending[m - 1]
+        };
         let pool = left_over + net[m] - cos_last;
         let mut shortfall = 0;
         let mut running = 0;
@@ -406,11 +522,20 @@ fn model(g: &Generated) -> Vec<Value> {
             shortfall = shortfall.max(-running);
         }
         let in_future = if pool < 0 { 0 } else { pool.min(shortfall) };
+        let rta = pool - in_future;
+        let positive: i64 = card_so_far.iter().map(|&b| b.max(0)).sum();
+        let available_total: i64 = available[m].iter().sum();
+        assert_eq!(
+            cash_so_far + positive,
+            rta + in_future + available_total + credit_overspending[m],
+            "the model's books don't balance in {}",
+            month_name(m)
+        );
         months.push(json!({
             "month": month_name(m), "income": income[m], "cash_advances": advances[m],
             "assigned": assigned_total[m], "activity": activity_total[m],
             "cash_overspending_last_month": cos_last, "left_over_from_last_month": left_over,
-            "assigned_in_future": in_future, "ready_to_assign": pool - in_future,
+            "assigned_in_future": in_future, "ready_to_assign": rta,
             "uncategorized": uncategorized[m],
             "categories": entries[m],
         }));
@@ -521,4 +646,18 @@ fn spec_16_2_generated_plans_match_the_model() {
     });
     // The generated plans must give Uncategorized lines to model.
     assert!(seen >= 6, "only {seen} months with uncategorized activity");
+}
+
+#[test]
+fn spec_20_1_generated_plans_cut_their_credit_lines_as_the_model_does() {
+    // The generated plans must include card transactions that cross 0, or the cut is untested.
+    // Each seed's plan is counted once, at its first checked month.
+    let mut crossings = 0;
+    compare(|g, _, what, got, expected| {
+        assert_matches(got, expected, what);
+        if expected["month"] == month_name(0) {
+            crossings += cut(g).iter().filter(|(cash, _)| *cash != 0).count();
+        }
+    });
+    assert!(crossings >= 12, "only {crossings} credit transactions cross 0");
 }

@@ -327,6 +327,8 @@ fn spec_12_4_editing_card_spending_moves_its_funding() {
     let b = CreditBudget::new(&server);
     let (vp, lp, g, h) = (&b.visa_payment, &b.line_payment, &b.groceries, &b.household);
     b.assign(&server, "2026-10", g, 100000);
+    // Visa owes 60.00 from the start, so the refund it's edited into below doesn't take it above 0.
+    b.txn(&server, &b.visa, "2026-10-01", -60000, RTA);
     let spend = id_of(&b.txn(&server, &b.visa, "2026-10-05", -60000, g));
     let patch = |body: Value| {
         server.patch_transaction_ok(&b.plan, &spend, &body);
@@ -455,6 +457,9 @@ fn spec_12_5_cash_spending_made_a_transfer_to_a_card_is_a_payment_then_an_advanc
     let (vp, lp, g, h) = (&b.visa_payment, &b.line_payment, &b.groceries, &b.household);
     b.txn(&server, &b.checking, "2026-10-01", 1000000, RTA);
     b.assign(&server, "2026-10", vp, 50000);
+    // Visa and Credit Line owe what the payments and transfers below take off them (section 20).
+    b.txn(&server, &b.visa, "2026-10-01", -50000, RTA);
+    b.txn(&server, &b.line, "2026-10-01", -30000, RTA);
     let out = id_of(&b.txn(&server, &b.checking, "2026-10-05", -50000, g));
     b.check(
         &server,
@@ -571,10 +576,11 @@ fn spec_12_6_starting_balances_of_credit_accounts_change_nothing() {
             &json!({"name": name, "type": ty, "starting_balance": balance, "starting_date": "2026-10-15"}),
         ))
     };
-    // A card that starts in credit, and a line of credit that starts in debt.
-    let store = create("Store Card", "creditCard", 50000);
+    // Two accounts that start in debt. (A starting balance in credit is income above 0, which
+    // section 20 covers in positive_cards.rs.)
+    let store = create("Store Card", "creditCard", -50000);
     let loan = create("Overdraft", "lineOfCredit", -400000);
-    assert_eq!(server.balances(&b.plan, &store.id).0, 50000);
+    assert_eq!(server.balances(&b.plan, &store.id).0, -50000);
     for month in ["2026-10", "2026-11"] {
         let got = b.month(&server, month);
         assert_matches(

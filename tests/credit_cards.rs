@@ -115,14 +115,17 @@ fn spec_12_1_overpaying_a_card_is_cash_overspending() {
     let b = CreditBudget::new(&server);
     let (vp, lp, g, h) = (&b.visa_payment, &b.line_payment, &b.groceries, &b.household);
     b.txn(&server, &b.checking, "2026-10-01", 1000000, RTA);
+    // Visa owes 50.00. Section 20 cuts a payment at the point the card goes above 0, so the
+    // 100.00 payment is 50.00 of payment and 50.00 of money in credit (20.3).
+    b.txn(&server, &b.visa, "2026-10-01", -50000, RTA);
     b.assign(&server, "2026-10", vp, 30000);
-    // Checking pays Visa 100.00, more than its payment category holds.
+    // Checking pays Visa 100.00, more than Visa owes.
     b.transfer(&server, &b.checking, &b.visa, "2026-10-20", -100000);
     b.check(
         &server,
         "2026-10",
         [
-            e(vp, 30000, -100000, -70000, 70000, 0),
+            e(vp, 30000, -50000, -20000, 20000, 0),
             zero(lp),
             zero(g),
             zero(h),
@@ -147,13 +150,13 @@ fn spec_12_1_overpaying_a_card_is_cash_overspending() {
     check_totals(
         &b,
         &server,
-        &totals("2026-11", 70000, 970000, 900000),
+        &totals("2026-11", 20000, 970000, 950000),
         "overpaid",
     );
     check_totals(
         &b,
         &server,
-        &totals("2026-12", 0, 900000, 900000),
+        &totals("2026-12", 0, 950000, 950000),
         "overpaid",
     );
 }
@@ -163,6 +166,8 @@ fn spec_12_1_refund_beyond_the_payment_categorys_money_overspends_it() {
     let server = Server::start();
     let b = CreditBudget::new(&server);
     let (vp, lp, g, h) = (&b.visa_payment, &b.line_payment, &b.groceries, &b.household);
+    // Visa owes 30.00, so the refund is a credit refund and not money in credit (section 20).
+    b.txn(&server, &b.visa, "2026-10-01", -30000, RTA);
     b.txn(&server, &b.visa, "2026-10-12", 30000, g);
     b.check(
         &server,
@@ -445,6 +450,9 @@ fn spec_12_2_spending_and_refunds_net_within_each_card() {
     let b = CreditBudget::new(&server);
     let (vp, lp, g, h) = (&b.visa_payment, &b.line_payment, &b.groceries, &b.household);
     // Groceries: Visa's net is 70.00 of spending, with the category already overspent in cash.
+    // Visa owes 30.00 first, so the 50.00 refund below doesn't take it into credit.
+    b.txn(&server, &b.visa, "2026-10-01", -30000, RTA);
+    b.txn(&server, &b.line, "2026-10-01", -20000, RTA);
     b.txn(&server, &b.checking, "2026-10-01", -50000, g);
     b.txn(&server, &b.visa, "2026-10-03", -100000, g);
     b.txn(&server, &b.visa, "2026-10-10", 30000, g);
@@ -479,6 +487,8 @@ fn spec_12_2_refunds_on_one_card_fund_spending_on_another() {
     let server = Server::start();
     let b = CreditBudget::new(&server);
     let (vp, lp, g, h) = (&b.visa_payment, &b.line_payment, &b.groceries, &b.household);
+    // Visa owes 40.00 first, so its refund is a credit refund (section 20 cuts it at 0).
+    b.txn(&server, &b.visa, "2026-10-01", -40000, RTA);
     b.txn(&server, &b.visa, "2026-10-02", 40000, g);
     b.txn(&server, &b.line, "2026-10-05", -100000, g);
     b.check(
@@ -846,6 +856,8 @@ fn spec_12_4_payments_come_off_the_payment_category() {
     let b = CreditBudget::new(&server);
     let (vp, lp, g, h) = (&b.visa_payment, &b.line_payment, &b.groceries, &b.household);
     b.txn(&server, &b.checking, "2026-10-01", 1000000, RTA);
+    // Visa owes 50.00, so the 50.00 payment below stays a payment (section 20).
+    b.txn(&server, &b.visa, "2026-10-01", -50000, RTA);
     b.assign(&server, "2026-10", vp, 80000);
     b.transfer(&server, &b.checking, &b.visa, "2026-10-20", -50000);
     let october = b.check(
@@ -877,6 +889,9 @@ fn spec_12_4_payments_from_any_cash_account_entered_on_either_side() {
     let server = Server::start();
     let b = CreditBudget::new(&server);
     let (vp, lp, g, h) = (&b.visa_payment, &b.line_payment, &b.groceries, &b.household);
+    // Each card owes what it's paid below, so no payment puts it in credit (section 20).
+    b.txn(&server, &b.visa, "2026-10-01", -30000, RTA);
+    b.txn(&server, &b.line, "2026-10-01", -35000, RTA);
     b.assign(&server, "2026-10", vp, 30000);
     b.assign(&server, "2026-10", lp, 35000);
     // From Savings, entered on Visa's side.
@@ -908,6 +923,8 @@ fn spec_12_4_payments_count_in_the_month_of_their_date() {
     let server = Server::start();
     let b = CreditBudget::new(&server);
     let (vp, lp, g, h) = (&b.visa_payment, &b.line_payment, &b.groceries, &b.household);
+    // Visa owes 50.00 from the start, so the November payment doesn't put it in credit.
+    b.txn(&server, &b.visa, "2026-10-01", -50000, RTA);
     b.assign(&server, "2026-10", vp, 50000);
     let out = b.transfer(&server, &b.checking, &b.visa, "2026-11-02", -50000);
     b.check(
@@ -972,6 +989,9 @@ fn spec_12_4_payments_follow_changes_to_the_transfer() {
     let server = Server::start();
     let b = CreditBudget::new(&server);
     let (vp, lp, g) = (&b.visa_payment, &b.line_payment, &b.groceries);
+    // Both cards owe 70.00 from the start, so none of the payments below puts one in credit.
+    b.txn(&server, &b.visa, "2026-10-01", -70000, RTA);
+    b.txn(&server, &b.line, "2026-10-01", -70000, RTA);
     let out = b.transfer(&server, &b.checking, &b.visa, "2026-10-20", -50000);
     let (out, visa_half) = (id_of(&out), str_field(&out, "transfer_transaction_id"));
     let activity =
@@ -1134,6 +1154,8 @@ fn spec_12_5_cash_advances_follow_changes_to_the_transfer() {
     let server = Server::start();
     let b = CreditBudget::new(&server);
     let vp = &b.visa_payment;
+    // Visa owes 40.00 from the start, so "now a payment" below is a payment and not money in credit.
+    b.txn(&server, &b.visa, "2026-10-01", -40000, RTA);
     let advance = id_of(&b.transfer(&server, &b.visa, &b.checking, "2026-10-10", -100000));
     let check = |what: &str, oct: i64, nov: i64, nov_payment: i64| {
         assert_eq!(
@@ -1302,6 +1324,8 @@ fn spec_12_6_ready_to_assign_lines_in_credit_accounts_change_nothing() {
         &b.plan,
         &json!({"name": "Store Card", "type": "creditCard", "starting_balance": -350000, "starting_date": "2026-10-01"}),
     ));
+    // Visa owes 30.00, so the statement credit below doesn't take it above 0 (section 20).
+    b.txn(&server, &b.visa, "2026-10-01", -30000, RTA);
     // A statement credit, a balance adjustment, and a split with a Ready to Assign part.
     b.txn(&server, &b.visa, "2026-10-05", 20000, RTA);
     b.txn(&server, &b.line, "2026-10-06", -5000, RTA);
@@ -1331,6 +1355,8 @@ fn spec_12_6_transfers_between_two_credit_or_two_cash_accounts_change_nothing() 
     let b = CreditBudget::new(&server);
     let (vp, lp, g, h) = (&b.visa_payment, &b.line_payment, &b.groceries, &b.household);
     b.txn(&server, &b.checking, "2026-10-01", 500000, RTA);
+    // Credit Line owes 300.00 from the start, so the transfers below never take a card above 0.
+    b.txn(&server, &b.line, "2026-10-01", -300000, RTA);
     b.assign(&server, "2026-10", vp, 100000);
     b.transfer(&server, &b.visa, &b.line, "2026-10-10", -200000);
     b.transfer(&server, &b.line, &b.visa, "2026-11-05", -30000);

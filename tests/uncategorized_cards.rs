@@ -33,6 +33,8 @@ fn spec_16_2_card_halves_of_tracking_transfers_are_uncategorized_card_lines() {
     let server = Server::start();
     let b = CreditBudget::new(&server);
     let p = &b.plan;
+    // Credit Line owes 10.00 from the start, so its refund below is a credit refund (section 20).
+    b.txn(&server, &b.line, "2026-10-01", -10000, RTA);
     // Uncategorized money: 50.00 comes into Checking.
     let inflow = server.create_transaction(
         p,
@@ -155,6 +157,8 @@ fn spec_16_2_card_half_left_without_a_transfer_is_an_uncategorized_card_line() {
     let b = CreditBudget::new(&server);
     let p = &b.plan;
     b.txn(&server, &b.checking, "2026-10-01", 100000, RTA);
+    // Visa owes 40.00 from the start, so the 40.00 payment below is a payment (section 20).
+    b.txn(&server, &b.visa, "2026-10-01", -40000, RTA);
     // A 40.00 payment to Visa, and a 25.00 cash advance from it.
     let payment = b.transfer(&server, &b.checking, &b.visa, "2026-10-05", -40000);
     let payment_visa = str_field(&payment, "transfer_transaction_id");

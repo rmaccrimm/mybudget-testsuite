@@ -3,7 +3,9 @@
 //! and deleted, accounts created with starting balances, closed, reopened and deleted, and
 //! categories created and moved. At checkpoints, every month must be what sections 11 and
 //! 12 give for the plan's transactions as `GET /transactions` lists them (8.5), its accounts
-//! and categories as listed (5.6, 7.1), and the assignments made (11.2).
+//! and categories as listed (5.6, 7.1), and the assignments made (11.2). Each credit account's
+//! transactions are cut where its balance crosses 0, and the part above 0 counts as cash
+//! (section 20).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -423,6 +425,14 @@ impl Edits {
     }
 }
 
+/// 20.1: a transaction's cash part and credit part, given its card's balance before it.
+fn cut_part(balance: &mut i64, amount: i64) -> (i64, i64) {
+    let before = *balance;
+    *balance += amount;
+    let cash = (*balance).max(0) - before.max(0);
+    (cash, amount - cash)
+}
+
 /// What sections 11 and 12 give for the plan as the server lists it.
 struct Expected {
     /// Months 0 to 13. Nothing happens outside months 2 to 9.
@@ -473,66 +483,114 @@ fn model(server: &Server, e: &Edits) -> Expected {
     let u_count = slots.len();
     let uncategorized = u_count - 1;
 
+    // 20.1: each credit account's transactions are cut where its running balance crosses 0,
+    // in the order the list gives (8.5). Keyed by transaction id, or `id#i` for a split's
+    // i-th subtransaction, each as (cash part, credit part).
+    let txns = server.transactions(&e.plan);
+    let mut parts: HashMap<String, (i64, i64)> = HashMap::new();
+    let mut balance: HashMap<String, i64> = HashMap::new();
+    for t in &txns {
+        let account = str_field(t, "account_id");
+        if kinds[&account] != Kind::Credit {
+            continue;
+        }
+        let id = str_field(t, "id");
+        let running = balance.entry(account).or_insert(0);
+        let subs = t["subtransactions"].as_array().unwrap();
+        if subs.is_empty() {
+            parts.insert(id, cut_part(running, t["amount"].as_i64().unwrap()));
+        } else {
+            for (i, s) in subs.iter().enumerate() {
+                let part = cut_part(running, s["amount"].as_i64().unwrap());
+                parts.insert(format!("{id}#{i}"), part);
+            }
+        }
+    }
+
     let mut income = vec![0i64; n];
     let mut advances = vec![0i64; n];
     let mut payments = vec![vec![0i64; k_count]; n];
     let mut cash_lines = vec![vec![0i64; u_count]; n];
     let mut card_lines = vec![vec![vec![0i64; u_count]; k_count]; n];
-    for t in server.transactions(&e.plan) {
-        let account = str_field(&t, "account_id");
+    for t in &txns {
+        let account = str_field(t, "account_id");
         let kind = kinds[&account];
         if kind == Kind::Tracking {
             continue;
         }
-        let m = month_of(&str_field(&t, "date"));
+        let m = month_of(&str_field(t, "date"));
+        let id = str_field(t, "id");
         let amount = t["amount"].as_i64().unwrap();
-        if kind == Kind::Credit
-            && let Some(other) = t["transfer_account_id"].as_str()
-            && kinds[other] == Kind::Cash
-        {
-            if amount > 0 {
-                payments[m][card_index[account.as_str()]] += amount;
-            } else {
-                advances[m] -= amount;
+        let other = t["transfer_account_id"].as_str().map(|o| kinds[o]);
+        if kind == Kind::Credit {
+            match other {
+                // Money between a card and a cash account (20.3): the credit part is a payment
+                // or a cash advance, and the cash account's half isn't a line.
+                Some(Kind::Cash) => {
+                    let (_, credit) = parts[&id];
+                    if credit > 0 {
+                        payments[m][card_index[account.as_str()]] += credit;
+                    } else {
+                        advances[m] -= credit;
+                    }
+                }
+                // Between two cards (20.4): counted once, from the half that is positive.
+                Some(Kind::Credit) if amount > 0 => {
+                    let (cash, _) = parts[&id];
+                    let (other_cash, _) = parts[&str_field(t, "transfer_transaction_id")];
+                    let net = cash + other_cash;
+                    if net > 0 {
+                        advances[m] += net;
+                    } else {
+                        payments[m][card_index[account.as_str()]] -= net;
+                    }
+                }
+                _ => {}
             }
         }
-        // A line with `None` is uncategorized.
-        let mut line = |category: Option<&str>, amount: i64| {
-            let u = match category {
+        // The lines this transaction makes, as (category, cash part, credit part).
+        let subs = t["subtransactions"].as_array().unwrap();
+        let mut found: Vec<(Option<String>, i64, i64)> = Vec::new();
+        if subs.is_empty() {
+            let (cash, credit) = if kind == Kind::Credit {
+                parts[&id]
+            } else {
+                (amount, 0)
+            };
+            // A transfer between two on-budget accounts has no category and isn't
+            // uncategorized (16.1); any other transaction here without one is.
+            let on_budget_transfer = other.is_some_and(|o| o != Kind::Tracking);
+            match t["category_id"].as_str() {
+                Some(category) => found.push((Some(category.to_owned()), cash, credit)),
+                None if !on_budget_transfer => found.push((None, cash, credit)),
+                None => {}
+            }
+        } else {
+            for (i, s) in subs.iter().enumerate() {
+                let (cash, credit) = if kind == Kind::Credit {
+                    parts[&format!("{id}#{i}")]
+                } else {
+                    (s["amount"].as_i64().unwrap(), 0)
+                };
+                found.push((Some(str_field(s, "category_id")), cash, credit));
+            }
+        }
+        // Cash parts count as cash lines, and a card's credit parts as its card lines; a
+        // Ready to Assign cash part is income (20.2). Uncategorized is `None` (16.2).
+        for (category, cash, credit) in found {
+            let u = match category.as_deref() {
                 Some(RTA) => {
-                    if kind == Kind::Cash {
-                        income[m] += amount;
-                    }
-                    return;
+                    income[m] += cash;
+                    continue;
                 }
                 Some(category) => *user_index
                     .get(category)
                     .unwrap_or_else(|| panic!("line with category {category}: {t}")),
                 None => uncategorized,
             };
-            match kind {
-                Kind::Cash => cash_lines[m][u] += amount,
-                _ => card_lines[m][card_index[account.as_str()]][u] += amount,
-            }
-        };
-        let subs = t["subtransactions"].as_array().unwrap();
-        if subs.is_empty() {
-            // A transfer between two on-budget accounts has no category and isn't
-            // uncategorized (16.1); any other transaction here without one is.
-            let on_budget_transfer = t["transfer_account_id"]
-                .as_str()
-                .is_some_and(|other| kinds[other] != Kind::Tracking);
-            match t["category_id"].as_str() {
-                Some(category) => line(Some(category), amount),
-                None if !on_budget_transfer => line(None, amount),
-                None => {}
-            }
-        } else {
-            for s in subs {
-                line(
-                    Some(&str_field(s, "category_id")),
-                    s["amount"].as_i64().unwrap(),
-                );
+            cash_lines[m][u] += cash;
+            if kind == Kind::Credit {
+                card_lines[m][card_index[account.as_str()]][u] += credit;
             }
         }
     }
