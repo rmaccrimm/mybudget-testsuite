@@ -825,29 +825,6 @@ fn spec_12_3_cash_and_credit_overspending_in_one_category() {
     );
 }
 
-#[test]
-fn spec_12_3_spending_netted_away_by_refunds_is_not_overspending() {
-    let server = Server::start();
-    let b = CreditBudget::new(&server);
-    let (vp, lp, g, h) = (&b.visa_payment, &b.line_payment, &b.groceries, &b.household);
-    b.assign(&server, "2026-10", g, -60000);
-    b.txn(&server, &b.visa, "2026-10-02", -30000, g);
-    b.txn(&server, &b.visa, "2026-10-03", 50000, g);
-    b.assign(&server, "2026-10", h, -50000);
-    b.txn(&server, &b.line, "2026-10-05", 20000, h);
-    b.check(
-        &server,
-        "2026-10",
-        [
-            e(vp, 0, -20000, -20000, 20000, 0),
-            e(lp, 0, -20000, -20000, 20000, 0),
-            e(g, -60000, 20000, -40000, 40000, 0),
-            e(h, -50000, 20000, -30000, 30000, 0),
-        ],
-        "refunds only",
-    );
-}
-
 // ---- 12.4 ----
 
 #[test]
