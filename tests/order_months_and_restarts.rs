@@ -273,7 +273,8 @@ fn spec_15_8_moving_categories_and_groups_adds_no_schema_version() {
 
 #[test]
 fn spec_11_6_a_month_lists_its_categories_in_the_order_of_7_1() {
-    let s = Server::start();
+    let data = DataDir::new();
+    let s = data.start();
     let p = create_plan(&s);
     apply_moves(&s, &p);
     // Hidden categories are listed too (7.8).
