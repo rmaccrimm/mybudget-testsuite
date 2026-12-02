@@ -27,6 +27,9 @@ pub use targets::*;
 mod pending;
 pub use pending::*;
 
+mod order;
+pub use order::*;
+
 /// How long `Launch::start` waits for 1.3's line. The spec gives no limit, and the judge
 /// runs several tests at once, so this leaves room for a slow startup, such as one loading
 /// many plan files (section 15), on a busy machine.
