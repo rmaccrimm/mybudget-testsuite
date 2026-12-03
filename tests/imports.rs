@@ -8,7 +8,7 @@ const RTA: &str = "ready_to_assign";
 /// 17.7's response for its example, given the ids of what the import made.
 fn example_response(e: &ExamplePlan, payroll: &Value, power: &Value) -> Value {
     json!({"statements": [
-      {"account_id": e.checking, "duplicates": [],
+      {"account_id": e.checking, "duplicates": [], "before_start": [],
        "matched": [
         {"id": e.shop_txn, "account_id": e.checking, "date": "2026-10-04", "amount": -120000,
          "payee_id": e.corner_shop, "category_id": e.groceries, "memo": "weekly shop",
@@ -87,7 +87,7 @@ fn spec_17_7_example() {
     );
     assert_matches(
         &again,
-        &json!({"statements": [{"account_id": e.checking, "matched": [], "imported": [],
+        &json!({"statements": [{"account_id": e.checking, "matched": [], "imported": [], "before_start": [],
             "duplicates": [
               {"id": "202610050001", "date": "2026-10-05", "amount": -120000,
                "payee_name": "CORNER SHOP #42", "memo": "POS PURCHASE", "transaction_id": e.shop_txn},
@@ -265,7 +265,7 @@ fn spec_17_7_a_null_entry_skips_its_statement() {
     assert!(statements[0].is_null() && statements[2].is_null(), "{body}");
     assert_matches(
         &statements[1],
-        &json!({"account_id": b.visa.id, "matched": [], "duplicates": [],
+        &json!({"account_id": b.visa.id, "matched": [], "duplicates": [], "before_start": [],
                 "imported": [{"account_id": b.visa.id, "amount": -2000, "date": "2026-10-06"}]}),
         "the imported statement",
     );
@@ -295,7 +295,7 @@ fn spec_17_7_closed_and_tracking_accounts_take_imports() {
         let stmt = s.import_into(&b.plan, &file, account);
         assert_matches(
             &stmt,
-            &json!({"account_id": account, "matched": [], "duplicates": [],
+            &json!({"account_id": account, "matched": [], "duplicates": [], "before_start": [],
                     "imported": [{"account_id": account, "amount": 12000, "date": "2026-10-05"}]}),
             &format!("importing into {what}"),
         );
@@ -334,7 +334,7 @@ fn spec_17_7_statements_are_imported_in_order() {
     );
     assert_matches(
         &body["statements"][1],
-        &json!({"account_id": b.checking.id, "matched": [],
+        &json!({"account_id": b.checking.id, "matched": [], "before_start": [],
                 "imported": [{"amount": -3000, "import": {"id": "C"}}],
                 "duplicates": [{"id": "B", "date": "2026-10-06", "amount": -2000,
                                 "payee_name": "TWO", "memo": null,
@@ -379,7 +379,7 @@ fn spec_17_7_the_response_lists_duplicates_matches_and_new_transactions() {
         &json!({"account_id": b.checking.id,
                 "imported": [{"import": {"id": "NEW1"}}, {"import": {"id": "NEW2"}}],
                 "matched": [{"id": hand["id"], "import": {"id": "M", "matched": true}}],
-                "duplicates": [{"id": "OLD"}]}),
+                "duplicates": [{"id": "OLD"}], "before_start": []}),
         "the import's result",
     );
 }

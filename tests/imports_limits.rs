@@ -78,7 +78,7 @@ impl Ctx {
                 assert_matches(
                     &body,
                     &json!({"statements": [{
-                        "account_id": self.checking, "matched": [], "duplicates": [],
+                        "account_id": self.checking, "matched": [], "duplicates": [], "before_start": [],
                         "imported": [{"date": "2026-10-05", "amount": -5000, "memo": null}]}]}),
                     &format!("import of {what}"),
                 );

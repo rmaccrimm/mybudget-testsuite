@@ -312,7 +312,7 @@ fn spec_17_14_an_unmatched_transaction_can_be_matched_again() {
     assert_matches(
         &stmt,
         &json!({"duplicates": [], "imported": [],
-                "matched": [{"id": hand["id"], "import": {"id": "F9", "matched": true}}]}),
+                "matched": [{"id": hand["id"], "import": {"id": "F9", "matched": true}}], "before_start": []}),
         "a later import",
     );
 }

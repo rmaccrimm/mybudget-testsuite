@@ -1457,7 +1457,7 @@ fn spec_17_4_optional_elements_may_be_absent() {
     assert_matches(
         &res,
         &json!({"statements": [
-            {"account_id": c.checking, "imported": [], "matched": [], "duplicates": []},
+            {"account_id": c.checking, "imported": [], "matched": [], "duplicates": [], "before_start": []},
             null, null, null]}),
         "importing a statement with no transactions",
     );

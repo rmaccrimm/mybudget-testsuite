@@ -459,7 +459,7 @@ fn spec_17_3_a_transaction_list_holding_only_an_ignored_element_counts() {
     let stmt = c.s.import_into(&c.plan, &file, &c.checking);
     assert_matches(
         &stmt,
-        &json!({"imported": [], "matched": [], "duplicates": []}),
+        &json!({"imported": [], "matched": [], "duplicates": [], "before_start": []}),
         "importing a statement whose first BANKTRANLIST holds only an ignored element",
     );
     assert!(

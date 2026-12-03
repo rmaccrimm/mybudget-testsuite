@@ -325,14 +325,14 @@ fn spec_17_9_earlier_bank_transactions_count_only_when_they_go_into_the_same_acc
     assert!(dup_pairs(&statements[2]).is_empty(), "{body}");
     assert_matches(
         &statements[3],
-        &json!({"account_id": b, "imported": [], "matched": [],
+        &json!({"account_id": b, "imported": [], "matched": [], "before_start": [],
                 "duplicates": [{"id": "X", "amount": -4000, "payee_name": "B AGAIN",
                                 "transaction_id": b_first[0]["id"]}]}),
         "into b again",
     );
     assert_matches(
         &statements[4],
-        &json!({"account_id": a, "imported": [], "matched": [],
+        &json!({"account_id": a, "imported": [], "matched": [], "before_start": [],
                 "duplicates": [{"id": "X", "amount": -5000, "payee_name": "A AGAIN",
                                 "transaction_id": a_first[0]["id"]}]}),
         "into a again",
@@ -353,7 +353,7 @@ fn spec_17_9_earlier_bank_transactions_count_only_when_they_go_into_the_same_acc
     assert_eq!(d_first.len(), 1, "into d: {body}");
     assert_matches(
         &body["statements"][1],
-        &json!({"account_id": e, "matched": [], "duplicates": [],
+        &json!({"account_id": e, "matched": [], "duplicates": [], "before_start": [],
                 "imported": [{"account_id": e, "import": {"id": "-5000:2026-10-05:1"}}]}),
         "into e, after the same generated id went into d",
     );
@@ -380,6 +380,7 @@ fn spec_17_9_a_repeated_import_id_is_a_duplicate_whatever_became_of_the_first() 
     assert_matches(
         &stmt,
         &json!({"imported": [], "matched": [],
+                "before_start": [],
                 "duplicates": [
                     {"id": "X", "date": "2026-10-06", "amount": -5000, "payee_name": "FIRST",
                      "transaction_id": seed["id"]},
@@ -408,9 +409,9 @@ fn spec_17_9_a_repeated_import_id_is_a_duplicate_whatever_became_of_the_first() 
         &body,
         &json!({"statements": [
             {"imported": [], "matched": [],
-             "duplicates": [{"id": "X", "transaction_id": seed["id"]}]},
+             "duplicates": [{"id": "X", "transaction_id": seed["id"]}], "before_start": []},
             {"imported": [], "matched": [],
-             "duplicates": [{"id": "X", "amount": -9000, "transaction_id": null}]}]}),
+             "duplicates": [{"id": "X", "amount": -9000, "transaction_id": null}], "before_start": []}]}),
         "X in two statements, the first paired with OLD",
     );
     // When the first X is matched instead, the second is a duplicate of the match.
@@ -774,7 +775,7 @@ fn spec_17_9_the_second_check_uses_the_amount_after_invert_amounts() {
         &stmt,
         &json!({"imported": [], "matched": [],
                 "duplicates": [{"id": "F2", "date": "2026-10-06", "amount": -5000,
-                                "payee_name": "M", "memo": "N", "transaction_id": seed["id"]}]}),
+                                "payee_name": "M", "memo": "N", "transaction_id": seed["id"]}], "before_start": []}),
         "an inverted amount",
     );
 }
@@ -826,7 +827,7 @@ fn spec_17_10_a_match_changes_only_import_cleared_and_approved() {
                             "payee_name": "BANK NAME", "memo": "BANK MEMO", "matched": true});
     assert_matches(
         &stmt,
-        &json!({"account_id": b.checking.id, "imported": [], "duplicates": [], "matched": [want]}),
+        &json!({"account_id": b.checking.id, "imported": [], "duplicates": [], "matched": [want], "before_start": []}),
         "the match",
     );
     let got = s.transaction(&b.plan, &id_of(&hand));
@@ -1000,7 +1001,7 @@ fn spec_17_10_splits_and_transfer_halves_can_match() {
     want_out["import"] = json!({"id": "T", "matched": true});
     assert_matches(
         &stmt,
-        &json!({"imported": [], "duplicates": [], "matched": [want_split, want_out]}),
+        &json!({"imported": [], "duplicates": [], "matched": [want_split, want_out], "before_start": []}),
         "matching a split and a transfer half",
     );
     assert_eq!(
@@ -1064,7 +1065,7 @@ fn spec_17_10_bank_transactions_are_matched_in_file_order() {
     assert_matches(
         &stmt,
         &json!({"matched": [{"id": hand["id"], "import": {"id": "FAR"}}],
-                "imported": [{"import": {"id": "EXACT"}}], "duplicates": []}),
+                "imported": [{"import": {"id": "EXACT"}}], "duplicates": [], "before_start": []}),
         "the first bank transaction takes the match",
     );
     // `matched` is in the order of matching.

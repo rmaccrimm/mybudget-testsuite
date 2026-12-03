@@ -50,8 +50,9 @@ fn assert_agrees(dry: &Value, imp: &Value, what: &str) {
         let imported = listed_in(im, "imported");
         let matched = listed_in(im, "matched");
         let duplicates = listed_in(im, "duplicates");
+        let before_start = listed_in(im, "before_start");
         let created: Vec<Value> = imported.iter().map(|t| t["id"].clone()).collect();
-        let (mut new_n, mut matched_n, mut dup_n) = (0, 0, 0);
+        let (mut new_n, mut matched_n, mut dup_n, mut before_n) = (0, 0, 0, 0);
         for t in d["transactions"].as_array().expect("the transactions") {
             let import_id = t["import_id"].clone();
             let outcome = &t["outcome"];
@@ -100,12 +101,24 @@ fn assert_agrees(dry: &Value, imp: &Value, what: &str) {
                         "{what}: {import_id}, duplicating {paired}"
                     );
                 }
+                "before_start" => {
+                    before_n += 1;
+                    assert!(
+                        outcome["transaction_id"].is_null(),
+                        "{what}: {import_id} is before the start but has {outcome}"
+                    );
+                    assert!(
+                        before_start.iter().any(|x| x["id"] == import_id),
+                        "{what}: {import_id} is before the start in the dry run, but the import's before_start is {before_start:?}"
+                    );
+                }
                 other => panic!("{what}: the status {other:?}"),
             }
         }
         assert_eq!(new_n, imported.len(), "{what}: new transactions");
         assert_eq!(matched_n, matched.len(), "{what}: matched transactions");
         assert_eq!(dup_n, duplicates.len(), "{what}: duplicates");
+        assert_eq!(before_n, before_start.len(), "{what}: before_start");
     }
 }
 
@@ -572,4 +585,49 @@ fn spec_17_16_the_outcomes_agree_with_the_import_of_a_pending_import() {
     let res = s.import_pending(&plan, &id, statements);
     assert_status(&res, 200, "the import of the pending import");
     assert_agrees(&dry.json(), &res.json(), "the pending import");
+}
+
+/// 17.17's example in a preview: the Corner Shop transaction, dated before the start, has the
+/// outcome `before_start`, though a hand-entered transaction would otherwise match it. The
+/// dry run changes nothing, and agrees with the import.
+#[test]
+fn spec_17_16_a_transaction_before_the_start_has_the_outcome_before_start() {
+    let s = Server::start();
+    let plan = s.plan_id("Household");
+    let checking = id_of(&s.create_account(
+        &plan,
+        &json!({"name": "Checking", "type": "checking", "starting_balance": 2500000,
+                "starting_date": "2026-10-15"}),
+    ));
+    s.create_transaction(
+        &plan,
+        &json!({"account_id": checking, "date": "2026-10-04", "amount": -120000,
+                "payee_name": "Corner Shop"}),
+    );
+    let file = bank_file(
+        &(trn("SHOP", "20261005", "-120.00", "CORNER SHOP #42")
+            + &trn("PAY", "20261015", "1800.00", "ACME PAYROLL")
+            + &trn("POWER", "20261020", "-64.99", "CITY POWER")),
+    );
+    let statements = json!([{"account_id": checking}]);
+    let before = s.transactions(&plan);
+    let dry = s.dry_run_ok(&plan, &file, statements.clone());
+    assert_eq!(s.transactions(&plan), before, "a dry run changes nothing");
+    assert_outcomes(
+        &outcomes_of(&dry["statements"][0]),
+        &[
+            json!({"status": "before_start", "transaction_id": null}),
+            json!({"status": "new", "transaction_id": null}),
+            json!({"status": "new", "transaction_id": null}),
+        ],
+        "the dry run with a start",
+    );
+    let res = s.import(&plan, &file, statements);
+    assert_status(&res, 200, "the import");
+    assert_agrees(&dry, &res.json(), "the file with a start");
+    assert_eq!(
+        listed_in(&res.json()["statements"][0], "before_start").len(),
+        1,
+        "the import's before_start"
+    );
 }
