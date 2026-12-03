@@ -80,11 +80,6 @@ fn dup(id: &str, txn: &Value) -> (Value, Value) {
     (json!(id), txn["id"].clone())
 }
 
-/// A duplicate pair whose transaction is gone.
-fn dup_of_none(id: &str) -> (Value, Value) {
-    (json!(id), json!(null))
-}
-
 // ---- 17.9: `import` ----
 
 /// Asserts that `txn` has `"import": null`.
@@ -195,7 +190,7 @@ fn spec_17_9_requests_cannot_set_or_change_import() {
 // ---- 17.9: the first check ----
 
 #[test]
-fn spec_17_9_an_import_id_the_account_has_had_is_a_duplicate_even_after_deletion() {
+fn spec_17_9_deleting_the_transaction_holding_an_import_id_forgets_it() {
     let c = Ctx::new();
     let a = c.account();
     let trns = trn("F1", "20261005", "-1.00", "ONE") + &trn("F2", "20261020", "-2.00", "TWO");
@@ -207,12 +202,22 @@ fn spec_17_9_an_import_id_the_account_has_had_is_a_duplicate_even_after_deletion
         204,
         "DELETE",
     );
+    // F1's transaction was its only holder, so F1 is created again. F2 is still held.
+    let stmt = c.import(&a, &trns, json!({}));
+    assert_matches(
+        &stmt,
+        &json!({"imported": [{"import": {"id": "F1", "matched": false}}]}),
+        "importing again after deleting F1's transaction",
+    );
+    assert_eq!(dup_pairs(&stmt), vec![dup("F2", &made[1])], "{stmt}");
+    assert!(ids_in(&stmt, "matched").is_empty(), "{stmt}");
+    let new_f1 = listed_in(&stmt, "imported")[0].clone();
     let before = c.s.transactions(&c.plan);
     for extra in [json!({}), json!({"not_duplicates": ["F1", "F2"]})] {
         let stmt = c.import(&a, &trns, extra.clone());
         assert_eq!(
             dup_pairs(&stmt),
-            vec![dup_of_none("F1"), dup("F2", &made[1])],
+            vec![dup("F1", &new_f1), dup("F2", &made[1])],
             "importing again with {extra}: {stmt}"
         );
         assert!(ids_in(&stmt, "imported").is_empty(), "{stmt}");
@@ -234,10 +239,33 @@ fn spec_17_9_an_import_id_the_account_has_had_is_a_duplicate_even_after_deletion
     assert_matches(
         &Value::Array(dups),
         &json!([{"id": "F1", "date": "2026-10-05", "amount": 1000, "payee_name": null,
-                 "memo": "ONE", "transaction_id": null},
+                 "memo": "ONE", "transaction_id": new_f1["id"]},
                 {"id": "F2", "date": "2026-10-20", "amount": 2000, "payee_name": null,
                  "memo": "TWO", "transaction_id": made[1]["id"]}]),
         "the duplicates' bank data",
+    );
+}
+
+#[test]
+fn spec_17_9_deleting_a_matched_transaction_forgets_its_import_id() {
+    let c = Ctx::new();
+    let a = c.account();
+    let hand = c.hand(&a, "2026-10-05", -7000);
+    let stmt = c.import(&a, &trn("M", "20261005", "-7.00", ""), json!({}));
+    assert_eq!(ids_in(&stmt, "matched"), vec![id_of(&hand)], "{stmt}");
+    assert_status(
+        &c.s.delete_transaction(&c.plan, &id_of(&hand)),
+        204,
+        "DELETE the matched transaction",
+    );
+    // The matched transaction held M's import id, so M is created again rather than skipped.
+    let stmt = c.import(&a, &trn("M", "20261005", "-7.00", ""), json!({}));
+    assert!(dup_pairs(&stmt).is_empty(), "{stmt}");
+    assert!(ids_in(&stmt, "matched").is_empty(), "{stmt}");
+    assert_matches(
+        &stmt,
+        &json!({"imported": [{"import": {"id": "M", "matched": false}}]}),
+        "M once its matched transaction is gone",
     );
 }
 
@@ -728,12 +756,9 @@ fn spec_17_9_a_bank_transaction_the_second_check_skipped_is_checked_again_later(
         204,
         "DELETE",
     );
-    let stmt = c.import(
-        &a,
-        &(trn("F1", "20261005", "-5.00", "") + &trn("F2", "20261006", "-5.00", "")),
-        json!({}),
-    );
-    assert_eq!(dup_pairs(&stmt), vec![dup_of_none("F1")], "{stmt}");
+    // Deleting F1's transaction forgot F1, and F2 was never had, so F2 is created.
+    let stmt = c.import(&a, &trn("F2", "20261006", "-5.00", ""), json!({}));
+    assert!(dup_pairs(&stmt).is_empty(), "{stmt}");
     assert_matches(
         &stmt,
         &json!({"imported": [{"import": {"id": "F2"}}]}),

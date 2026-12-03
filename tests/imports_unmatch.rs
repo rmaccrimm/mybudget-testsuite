@@ -240,16 +240,26 @@ fn spec_17_14_the_import_id_stays_had() {
         204,
         "DELETE the new transaction",
     );
+    // Deleting the transaction that held the id forgets it (17.9), so the bank transaction is
+    // no duplicate and is matched to the hand-entered one again (17.10).
     let again = e.import_example(&s);
     assert_eq!(
-        dups(&again)[0],
-        (json!("202610050001"), json!(null)),
+        dups(&again),
+        vec![
+            (json!("202610150001"), imported[0]["id"].clone()),
+            (json!("202610200001"), imported[1]["id"].clone()),
+        ],
         "importing again after deleting it: {again}"
     );
-    assert!(listed_in(&again, "matched").is_empty(), "{again}");
+    assert_eq!(
+        ids_of(&listed_in(&again, "matched")),
+        vec![e.shop_txn.clone()],
+        "{again}"
+    );
     assert!(listed_in(&again, "imported").is_empty(), "{again}");
-    assert!(
-        s.transaction(&e.plan, &e.shop_txn)["import"].is_null(),
+    assert_eq!(
+        s.transaction(&e.plan, &e.shop_txn)["import"]["matched"],
+        json!(true),
         "SHOP_TXN_ID was matched again"
     );
 }

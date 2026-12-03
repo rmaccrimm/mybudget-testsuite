@@ -63,19 +63,32 @@ fn spec_17_15_imports_survive_a_restart() {
     let dir = DataDir::new();
     let mut s = dir.start();
     let (e, visa) = build(&s);
-    let before = import_state(&s, &e.plan);
     assert_eq!(
         user_version(dir.file("Household.sqlite")),
         LATEST_VERSION,
         "the plan file's version"
     );
+    // The deleted power bill's import id was forgotten (17.9), so the example creates it again.
+    let recreated = e.import_example(&s);
+    assert_eq!(
+        listed_in(&recreated, "imported").len(),
+        1,
+        "the deleted power bill is created again (17.9): {recreated}"
+    );
+    assert_eq!(
+        dup_pairs(&recreated).len(),
+        2,
+        "the other two are still duplicates: {recreated}"
+    );
+    let power_again = id_of(&listed_in(&recreated, "imported")[0]);
+    let before = import_state(&s, &e.plan);
     let example_dups = dup_pairs(&e.import_example(&s));
     let card_dups = dup_pairs(&s.import_into(&e.plan, &card_file(), &visa));
     assert_eq!(example_dups.len(), 3, "test premise: {example_dups:?}");
     assert_eq!(card_dups.len(), 2, "test premise: {card_dups:?}");
     assert_eq!(
         example_dups[2],
-        (json!("202610200001"), json!(null)),
+        (json!("202610200001"), json!(power_again)),
         "test premise"
     );
     s.restart();
